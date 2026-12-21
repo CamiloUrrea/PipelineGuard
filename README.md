@@ -38,6 +38,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # historial completo: sin esto no se ven las claves ya borradas
 
       # gitleaks y trivy no vienen preinstalados en los runners — instálalos antes:
       - uses: actions/setup-go@v7
@@ -52,6 +54,8 @@ jobs:
 ```
 
 > **Nota sobre el instalador de trivy:** el script `install.sh` se descarga desde la rama `main` de trivy, no desde un release fijo (la versión `v0.72.0` sí queda fijada). Para máxima seguridad, descarga el binario del [release de trivy](https://github.com/aquasecurity/trivy/releases) y verifica su checksum.
+
+> **`fetch-depth: 0` es importante.** Por defecto, `actions/checkout` descarga solo el último commit. Una clave que se subió y luego se borró sigue en el historial, pero gitleaks no puede verla. Si copiaste una versión anterior de este ejemplo, agrega esas dos líneas. Desde `v1.1.1`, PipelineGuard avisa en el reporte cuando el clon es superficial. Con el historial completo también aparecen claves antiguas y de otras ramas; con `enforce: true`, pueden bloquear el PR hasta que las resuelvas. Si alguna es real, **revócala primero**: borrarla del código no basta.
 
 Con eso, sin `.pipelineguard.yml`, corre con la configuración por defecto: ambos escáneres activos y modo informativo (los hallazgos no fallan el build).
 
@@ -86,7 +90,7 @@ Ver [`docs/config.md`](docs/config.md) para el esquema completo.
 |---|---|
 | `0` | Sin hallazgos que igualen o superen `fail_threshold`, **o** modo informativo (`enforce: false`, el default) aunque haya hallazgos. |
 | `1` | Hallazgo(s) que igualan o superan `fail_threshold`, con `enforce: true`. |
-| `2` | Fallo de la herramienta en sí (escáner no encontrado, timeout, error de configuración) — no es un veredicto de seguridad. Hace fallar el job también en modo informativo. |
+| `2` | Fallo de la herramienta en sí (escáner no encontrado, timeout, error de configuración, git no puede leer el repositorio) — no es un veredicto de seguridad. Hace fallar el job también en modo informativo. |
 
 ## Documentación
 
@@ -110,6 +114,8 @@ Este README cubre lo esencial para usarlo. Para el diseño interno, decisiones d
 
 ### Limitaciones conocidas
 
+- **Clones superficiales:** sin `fetch-depth: 0` se revisan los archivos actuales, pero no las claves borradas en commits anteriores. Desde `v1.1.1` el reporte lo avisa con "Revisión incompleta", sin cambiar el código de salida; hasta `v1.1.0` no se avisaba.
+- **Errores de git (hasta `v1.1.0`):** si git no podía leer el repositorio (p. ej. "dubious ownership" en un job con contenedor), el reporte decía "0 hallazgos". Desde `v1.1.1` es un fallo de la herramienta (exit `2`).
 - **PRs desde forks:** GitHub les da un `GITHUB_TOKEN` de solo lectura, así que la publicación del comentario y la subida del SARIF pueden fallar. Eso solo genera un aviso y el reporte queda en el resumen del job; el job no falla por eso (sí si falla el gate). No se ha probado con un fork real. Con `v1.0.x` el comportamiento es el anterior: el job falla.
 - **Repos privados sin GitHub Advanced Security:** la subida del SARIF (`upload-sarif`) puede fallar, porque code scanning no está disponible. Mismo tratamiento que en los forks: aviso y el gate decide; con `v1.0.x`, job en rojo. Tampoco se ha probado en un repo así.
 - `semgrep` no está implementado ni en el roadmap: `scanners.semgrep` se sigue aceptando por compatibilidad, pero se ignora (con `true`, el binario lo avisa en stderr).
