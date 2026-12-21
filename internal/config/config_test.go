@@ -36,6 +36,7 @@ scanners:
   semgrep: true
 enforce: true
 fail_threshold: HIGH
+fail_on: new
 ignore_paths:
   - "**/vendor/**"
   - "**/testdata/**"
@@ -58,6 +59,7 @@ severity_weights:
 		},
 		Enforce:       true,
 		FailThreshold: "HIGH",
+		FailOn:        "new",
 		IgnorePaths:   []string{"**/vendor/**", "**/testdata/**"},
 		SeverityWeights: map[string]int{
 			"CRITICAL": 100,
@@ -157,4 +159,44 @@ func TestLoad_MalformedYAMLReturnsError(t *testing.T) {
 		_, err := Load(path)
 		assert.Error(t, err)
 	})
+}
+
+func TestLoad_InvalidIgnorePathsReturnsErrorNamingThePattern(t *testing.T) {
+	for _, pattern := range []string{"!keep.txt", "[abc", ""} {
+		path := writeConfig(t, "ignore_paths:\n  - ok/\n  - '"+pattern+"'\n")
+
+		_, err := Load(path)
+
+		require.Errorf(t, err, "pattern %s", pattern)
+		assert.Contains(t, err.Error(), "ignore_paths")
+		assert.Contains(t, err.Error(), pattern)
+	}
+}
+
+func TestLoad_ValidIgnorePathsAreKept(t *testing.T) {
+	path := writeConfig(t, "ignore_paths:\n  - testdata/\n  - '**/*.pem'\n")
+
+	cfg, err := Load(path)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"testdata/", "**/*.pem"}, cfg.IgnorePaths)
+}
+
+func TestLoad_FailOn(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "enforce: true\n"))
+	require.NoError(t, err)
+	assert.Equal(t, FailOnAll, cfg.FailOn, "default keeps today's behaviour")
+	assert.Equal(t, FailOnAll, DefaultConfig().FailOn)
+
+	for _, v := range []string{"all", "new"} {
+		cfg, err := Load(writeConfig(t, "fail_on: "+v+"\n"))
+		require.NoError(t, err)
+		assert.Equal(t, v, cfg.FailOn)
+	}
+
+	for _, v := range []string{"NEW", "old", "''", "true"} {
+		_, err := Load(writeConfig(t, "fail_on: "+v+"\n"))
+		require.Errorf(t, err, "fail_on: %s", v)
+		assert.Contains(t, err.Error(), "fail_on")
+	}
 }

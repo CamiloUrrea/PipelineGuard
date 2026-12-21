@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -54,6 +55,9 @@ type fakeRepo struct {
 	shallowErr error
 	lines      map[string]int
 	lineErr    error
+	// prCommits are the commits CommitsSince reports; commitsErr makes it fail.
+	prCommits  map[string]bool
+	commitsErr error
 }
 
 func (r fakeRepo) IsShallow() (bool, error) { return r.shallow, r.shallowErr }
@@ -61,6 +65,10 @@ func (r fakeRepo) IsShallow() (bool, error) { return r.shallow, r.shallowErr }
 func (r fakeRepo) CurrentLine(file, commit string, line int) (int, bool, error) {
 	n, ok := r.lines[fmt.Sprintf("%s@%s:%d", file, commit, line)]
 	return n, ok, r.lineErr
+}
+
+func (r fakeRepo) CommitsSince(string) (map[string]bool, error) {
+	return r.prCommits, r.commitsErr
 }
 
 // fullRepo is a repository with its whole history.
@@ -275,4 +283,187 @@ func TestRun_LocatesGitleaksFindingsInHead(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, res.Findings[0].Line)
 	assert.False(t, res.Findings[1].LineGone)
+}
+
+const twoToolsJSON = `[
+  {"Description": "a", "StartLine": 1, "File": "testdata/a.py", "RuleID": "r", "Commit": "c1"},
+  {"Description": "b", "StartLine": 2, "File": "src/b.py", "RuleID": "r", "Commit": "c2"}
+]`
+
+const trivyTwoFilesJSON = `{
+  "Results": [
+    {"Target": "vendor/go.sum", "Vulnerabilities": [
+      {"VulnerabilityID": "CVE-1", "PkgName": "p", "InstalledVersion": "1.0.0", "Title": "boom", "Severity": "CRITICAL"}]},
+    {"Target": "go.sum", "Vulnerabilities": [
+      {"VulnerabilityID": "CVE-2", "PkgName": "q", "InstalledVersion": "1.0.0", "Title": "boom", "Severity": "LOW"}]}
+  ]
+}`
+
+func TestRun_IgnorePathsDropsFindingsOfBothScanners(t *testing.T) {
+	c := cfgWith(true, true)
+	c.Enforce = true
+	c.IgnorePaths = []string{"testdata/", "vendor"}
+
+	res, err := Run(c, bytesFunc(twoToolsJSON), bytesFunc(trivyTwoFilesJSON), fullRepo)
+
+	require.NoError(t, err)
+	require.Len(t, res.Findings, 2)
+	assert.Equal(t, "src/b.py", res.Findings[0].File)
+	assert.Equal(t, "go.sum", res.Findings[1].File)
+	assert.NotContains(t, res.Markdown, "testdata/a.py")
+	assert.NotContains(t, res.Markdown, "vendor/go.sum")
+	assert.NotContains(t, string(res.SARIF), "testdata/a.py")
+	assert.NotContains(t, string(res.SARIF), "vendor/go.sum")
+	assert.Contains(t, res.Markdown, "> ℹ️ Se ignoraron 2 hallazgo(s) por ignore_paths.")
+	assert.Contains(t, res.Warnings, "se ignoraron 2 hallazgo(s) por ignore_paths")
+	// The ignored findings (a gitleaks one and a trivy CRITICAL) must not count
+	// for the counts or the policy: only src/b.py is CRITICAL now.
+	assert.Equal(t, 1, res.Counts["LOW"])
+	assert.Equal(t, 1, res.Counts["CRITICAL"])
+	assert.True(t, res.ShouldFail)
+	assert.Contains(t, res.Reason, "1 hallazgo(s)")
+}
+
+func TestRun_IgnorePathsEverythingIgnoredIsNotAllClear(t *testing.T) {
+	c := cfgWith(true, false)
+	c.IgnorePaths = []string{"testdata/", "src/"}
+
+	res, err := Run(c, bytesFunc(twoToolsJSON), mustNotCall(t), fullRepo)
+
+	require.NoError(t, err)
+	assert.Empty(t, res.Findings)
+	assert.Contains(t, res.Markdown, "Se ignoraron 2 hallazgo(s)")
+	assert.NotContains(t, res.Markdown, "✅")
+}
+
+func TestRun_NothingIgnoredAddsNoOutput(t *testing.T) {
+	c := cfgWith(true, false)
+	c.IgnorePaths = []string{"nowhere/"}
+
+	res, err := Run(c, bytesFunc(twoToolsJSON), mustNotCall(t), fullRepo)
+	base, err2 := Run(cfgWith(true, false), bytesFunc(twoToolsJSON), mustNotCall(t), fullRepo)
+
+	require.NoError(t, err)
+	require.NoError(t, err2)
+	assert.Equal(t, base.Markdown, res.Markdown)
+	assert.Equal(t, base.Warnings, res.Warnings)
+}
+
+func TestRun_InvalidIgnorePathsIsAnError(t *testing.T) {
+	c := cfgWith(true, false)
+	c.IgnorePaths = []string{"!x"}
+
+	_, err := Run(c, mustNotCall(t), mustNotCall(t), fullRepo)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "!x")
+}
+
+const mixedAgeJSON = `[
+  {"Description": "old", "StartLine": 1, "File": "old.py", "RuleID": "r", "Commit": "aaa"},
+  {"Description": "new", "StartLine": 1, "File": "new.py", "RuleID": "r", "Commit": "bbb"},
+  {"Description": "pending", "StartLine": 1, "File": "nocommit.py", "RuleID": "r"}
+]`
+
+func preexistingFiles(res Result) []string {
+	var files []string
+	for _, f := range res.Findings {
+		if f.Preexisting {
+			files = append(files, f.File)
+		}
+	}
+	return files
+}
+
+func TestRunWithBase_ClassifiesByCommit(t *testing.T) {
+	repo := fakeRepo{prCommits: map[string]bool{"bbb": true}}
+
+	res, err := RunWithBase(cfgWith(true, true), bytesFunc(mixedAgeJSON), bytesFunc(trivyJSON), repo, "main")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"old.py"}, preexistingFiles(res), "no commit and trivy are never preexisting")
+	assert.Len(t, res.Findings, 4, "nothing is dropped")
+	assert.Contains(t, res.Markdown, "### En este PR")
+	assert.Contains(t, res.Markdown, "### Claves que ya estaban en el historial")
+	assert.Contains(t, string(res.SARIF), `"preexisting": true`)
+	assert.Equal(t, 1, strings.Count(string(res.SARIF), `"preexisting"`))
+	assert.Equal(t, 4, res.Counts["CRITICAL"]+res.Counts["HIGH"], "counts keep including everything")
+}
+
+func TestRunWithBase_NoBaseClassifiesNothing(t *testing.T) {
+	repo := fakeRepo{commitsErr: errors.New("must not be asked")}
+
+	res, err := RunWithBase(cfgWith(true, false), bytesFunc(mixedAgeJSON), mustNotCall(t), repo, "")
+
+	require.NoError(t, err)
+	assert.Empty(t, preexistingFiles(res))
+	assert.NotContains(t, res.Markdown, "### ")
+	assert.NotContains(t, string(res.SARIF), "preexisting")
+	assert.Empty(t, res.Warnings)
+	same, err := Run(cfgWith(true, false), bytesFunc(mixedAgeJSON), mustNotCall(t), repo)
+	require.NoError(t, err)
+	assert.Equal(t, same, res)
+}
+
+func TestRunWithBase_UnresolvedBaseCountsEverythingAsNewAndSaysSo(t *testing.T) {
+	repo := fakeRepo{commitsErr: errors.New("unknown revision")}
+	c := cfgWith(true, false)
+	c.Enforce, c.FailOn = true, config.FailOnNew
+
+	res, err := RunWithBase(c, bytesFunc(mixedAgeJSON), mustNotCall(t), repo, "main")
+
+	require.NoError(t, err)
+	assert.Empty(t, preexistingFiles(res))
+	assert.True(t, res.ShouldFail, "everything counts as new")
+	assert.Contains(t, res.Markdown, "Revisión incompleta")
+	assert.Contains(t, res.Markdown, "no se distingue entre claves nuevas y claves que ya estaban")
+	assert.NotContains(t, res.Markdown, "### ")
+	require.NotEmpty(t, res.Warnings)
+	assert.Contains(t, strings.Join(res.Warnings, "\n"), "unknown revision")
+}
+
+func TestRunWithBase_ShallowCloneOnlyGivesTheShallowNotice(t *testing.T) {
+	repo := fakeRepo{shallow: true, commitsErr: errors.New("must not be asked")}
+
+	res, err := RunWithBase(cfgWith(true, false), bytesFunc(mixedAgeJSON), mustNotCall(t), repo, "main")
+
+	require.NoError(t, err)
+	assert.Empty(t, preexistingFiles(res))
+	assert.Contains(t, res.Markdown, "clon superficial")
+	assert.NotContains(t, res.Markdown, "no se distingue entre claves")
+	assert.Len(t, res.Warnings, 1)
+}
+
+func TestRunWithBase_FailOnNew(t *testing.T) {
+	c := cfgWith(true, false)
+	c.Enforce, c.FailOn = true, config.FailOnNew
+	onlyOld := `[{"Description": "old", "StartLine": 1, "File": "old.py", "RuleID": "r", "Commit": "aaa"}]`
+	repo := fakeRepo{prCommits: map[string]bool{"bbb": true}}
+
+	res, err := RunWithBase(c, bytesFunc(onlyOld), mustNotCall(t), repo, "main")
+	require.NoError(t, err)
+	assert.False(t, res.ShouldFail)
+	assert.Contains(t, res.Reason, "1 clave(s)")
+	assert.Equal(t, 1, res.Counts["CRITICAL"])
+	assert.Positive(t, res.Score)
+
+	res, err = RunWithBase(c, bytesFunc(mixedAgeJSON), mustNotCall(t), repo, "main")
+	require.NoError(t, err)
+	assert.True(t, res.ShouldFail)
+
+	c.FailOn = config.FailOnAll
+	res, err = RunWithBase(c, bytesFunc(onlyOld), mustNotCall(t), repo, "main")
+	require.NoError(t, err)
+	assert.True(t, res.ShouldFail, "fail_on=all is today's behaviour")
+}
+
+func TestRunWithBase_FailOnNewWithoutABaseWarns(t *testing.T) {
+	c := cfgWith(true, false)
+	c.FailOn = config.FailOnNew
+
+	res, err := RunWithBase(c, bytesFunc("[]"), mustNotCall(t), fullRepo, "")
+
+	require.NoError(t, err)
+	require.Len(t, res.Warnings, 1)
+	assert.Contains(t, res.Warnings[0], "fail_on=new")
 }

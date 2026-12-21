@@ -37,6 +37,13 @@ type Finding struct {
 	// issue is solved: a leaked secret stays in the history.
 	LineGone bool
 
+	// Preexisting is true when the secret was committed before this pull
+	// request: a base branch is known, the finding has a Commit, and that commit
+	// is not one the PR adds. It stays false when that cannot be told (no base,
+	// or trivy, whose findings have no commit), so "false" never means "proven
+	// new".
+	Preexisting bool
+
 	// Fingerprint identifies a gitleaks finding in a .gitleaksignore file. It
 	// never contains the secret.
 	Fingerprint string

@@ -52,6 +52,23 @@ func (r *Repo) IsShallow() (bool, error) {
 	return strings.TrimSpace(string(out)) == "true", nil
 }
 
+// CommitsSince returns the ids of the commits that HEAD has and the base branch
+// of the remote does not (`git rev-list origin/<base>..HEAD`): in a pull
+// request, the commits it adds. The full ref is used so that a branch name can
+// never be read as an option. An error means git could not tell, for instance
+// because origin/<base> was not fetched; the caller must not assume an answer.
+func (r *Repo) CommitsSince(base string) (map[string]bool, error) {
+	out, err := runGit("", "rev-list", "refs/remotes/origin/"+base+"..HEAD", "--")
+	if err != nil {
+		return nil, fmt.Errorf("listing the commits since %q: %w", base, err)
+	}
+	commits := make(map[string]bool)
+	for id := range strings.FieldsSeq(string(out)) {
+		commits[id] = true
+	}
+	return commits, nil
+}
+
 // Root returns the absolute path of the repository's top directory.
 func (r *Repo) Root() (string, error) {
 	if r.root == "" {

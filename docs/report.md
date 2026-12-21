@@ -18,6 +18,9 @@ Estructura del Markdown generado:
    Debajo, un `> ⚠️ **Revisión incompleta:** …` por cada elemento de
    `coverageNotices`, para que lo que no se pudo revisar se vea antes que el
    resultado.
+   Si `Options.IgnoredByPath > 0` (`GenerateMarkdownWith`, desde v1.2.0), después
+   de los avisos va `> ℹ️ Se ignoraron N hallazgo(s) por ignore_paths.`
+   `GenerateMarkdown` es `GenerateMarkdownWith` con `Options{}`.
 2. **Tabla resumen de conteo por severidad**: solo si `countsBySeverity` no está
    vacío. Se listan únicamente las severidades presentes en el mapa, en el orden
    fijo `CRITICAL, HIGH, MEDIUM, LOW, INFO`. Si el mapa está vacío, la tabla se
@@ -25,12 +28,35 @@ Estructura del Markdown generado:
 3. **Si `findings` está vacío**: la línea `✅ No se encontraron hallazgos.`
    (no se genera ninguna tabla de detalle vacía). Si hay avisos de cobertura, el
    texto es `No se encontraron hallazgos en lo que se pudo revisar.`, sin "✅".
+   Si `ignore_paths` ocultó hallazgos, no se afirma que no hay nada:
+   `No quedaron hallazgos fuera de ignore_paths.` (con avisos de cobertura,
+   `… en lo que se pudo revisar.`), también sin "✅".
 4. **Si hay `findings`**: una tabla de detalle con columnas
    `Severidad | Herramienta | Archivo:Línea | Regla | Mensaje`, ordenada por
    severidad (mismo orden fijo, `CRITICAL` primero) y, dentro de una misma
    severidad, por nombre de archivo (`File`) ascendente. Como mucho
    `maxDetailRows` filas; si se omite alguna, un aviso debajo de la tabla (ver
    "Truncado del comentario").
+
+### Claves nuevas y antiguas en un PR (v1.2.0)
+
+Solo si **al menos un** hallazgo tiene `Preexisting == true`, el detalle se divide
+en dos secciones. En cualquier otro caso el formato es el de siempre.
+
+1. `### En este PR`: los hallazgos nuevos y todas las dependencias (trivy no se
+   clasifica). Si no hay ninguno: `No hay hallazgos nuevos en este PR.`
+2. `### Claves que ya estaban en el historial`, con una frase: no son de este PR,
+   pero siguen expuestas y deben revocarse.
+
+El resumen por severidad y el risk score incluyen todo. Los límites de 100 filas y
+60.000 caracteres valen para el total de ambas secciones. Para el truncado, los
+hallazgos nuevos se ordenan **antes** que los antiguos (y dentro de cada grupo,
+por severidad y archivo), así que se omiten primero los antiguos; el aviso lo dice.
+Si de una sección no cabe ninguna fila, se escribe `No se muestran por el límite de
+tamaño del comentario` en lugar de dejarla vacía.
+
+En el SARIF, `properties.preexisting: true` marca esos resultados y se omite en el
+resto (`omitempty`); no se quita ningún resultado.
 
 ### Orden de despliegue
 

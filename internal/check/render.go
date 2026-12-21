@@ -28,6 +28,9 @@ func severityName(severity string) string {
 func Text(r Result) string {
 	var b strings.Builder
 	b.WriteString("PipelineGuard check\n")
+	if r.Ignored > 0 {
+		fmt.Fprintf(&b, "\nℹ Se ignoraron %d hallazgo(s) por ignore_paths.\n", r.Ignored)
+	}
 
 	writeItems := func(title string, items []Item) {
 		if len(items) == 0 {
@@ -95,8 +98,15 @@ func ForAgent(r Result) string {
 	}
 	writeItems("Bloquean la publicación", r.Blocking)
 	writeItems("Conviene revisar", r.Review)
+	if r.Ignored > 0 {
+		fmt.Fprintf(&b, "\nSe ignoraron %d hallazgo(s) por ignore_paths: no los veas como resueltos.\n", r.Ignored)
+	}
 	if len(r.Blocking)+len(r.Review) == 0 {
-		b.WriteString("\nNo hay hallazgos que corregir.\n")
+		if r.Ignored > 0 {
+			b.WriteString("\nNo hay hallazgos que corregir fuera de ignore_paths.\n")
+		} else {
+			b.WriteString("\nNo hay hallazgos que corregir.\n")
+		}
 	}
 
 	if len(r.Gaps) > 0 {

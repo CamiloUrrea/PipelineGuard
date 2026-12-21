@@ -94,9 +94,14 @@ func runApp(
 	return exitCode(nil, result.ShouldFail)
 }
 
-// realOrchestrator wraps orchestrator.Run with the real scanners and repository.
+// baseRefEnv is set by GitHub, only on pull_request events, to the name of the
+// branch the pull request targets. It is empty everywhere else.
+const baseRefEnv = "GITHUB_BASE_REF"
+
+// realOrchestrator wraps orchestrator.RunWithBase with the real scanners and
+// repository. The base branch is read here, not in the orchestrator.
 func realOrchestrator(cfg config.Config) (orchestrator.Result, error) {
-	return orchestrator.Run(cfg, scanners.RunGitleaks, scanners.RunTrivy, new(gitrepo.Repo))
+	return orchestrator.RunWithBase(cfg, scanners.RunGitleaks, scanners.RunTrivy, new(gitrepo.Repo), os.Getenv(baseRefEnv))
 }
 
 func newRootCmd() *cobra.Command {

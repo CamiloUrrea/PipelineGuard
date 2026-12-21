@@ -92,3 +92,51 @@ func TestShouldFail_ReasonAlwaysNonEmpty(t *testing.T) {
 		})
 	}
 }
+
+func old(f parsers.Finding) parsers.Finding {
+	f.Preexisting = true
+	return f
+}
+
+func cfgFailOnNew(threshold string) config.Config {
+	c := cfg(true, threshold)
+	c.FailOn = config.FailOnNew
+	return c
+}
+
+func TestShouldFail_FailOnNew(t *testing.T) {
+	tests := []struct {
+		name         string
+		findings     []parsers.Finding
+		cfg          config.Config
+		wantFail     bool
+		wantInReason string
+	}{
+		{"default counts old findings", []parsers.Finding{old(finding("CRITICAL"))}, cfg(true, "CRITICAL"), true, ""},
+		{"all counts old findings", []parsers.Finding{old(finding("CRITICAL"))}, func() config.Config {
+			c := cfg(true, "CRITICAL")
+			c.FailOn = config.FailOnAll
+			return c
+		}(), true, ""},
+		{"new skips old findings and says how many", []parsers.Finding{old(finding("CRITICAL")), old(finding("HIGH"))}, cfgFailOnNew("HIGH"), false, "2 clave(s)"},
+		{"new still fails on a new finding", []parsers.Finding{old(finding("CRITICAL")), finding("CRITICAL")}, cfgFailOnNew("CRITICAL"), true, "1 clave(s)"},
+		{"new says nothing when nothing was skipped", []parsers.Finding{finding("CRITICAL")}, cfgFailOnNew("CRITICAL"), true, ""},
+		{"old findings under the threshold are not mentioned", []parsers.Finding{old(finding("LOW"))}, cfgFailOnNew("CRITICAL"), false, ""},
+		{"informational mode never fails", []parsers.Finding{finding("CRITICAL")}, func() config.Config {
+			c := cfgFailOnNew("CRITICAL")
+			c.Enforce = false
+			return c
+		}(), false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fail, reason := ShouldFail(tt.findings, tt.cfg)
+			assert.Equal(t, tt.wantFail, fail, reason)
+			if tt.wantInReason != "" {
+				assert.Contains(t, reason, tt.wantInReason)
+			} else {
+				assert.NotContains(t, reason, "fail_on")
+			}
+		})
+	}
+}

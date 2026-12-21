@@ -198,3 +198,32 @@ func TestGenerateSARIF_LineGoneHasNoRegionButNamesTheCommit(t *testing.T) {
 	assert.Nil(t, res.Locations[0].PhysicalLocation.Region, "GitHub would highlight an unrelated line")
 	assert.Contains(t, res.Message.Text, "0123456789")
 }
+
+func TestGenerateSARIF_PreexistingOnlyWhenTrue(t *testing.T) {
+	out, err := GenerateSARIF([]parsers.Finding{
+		{Tool: "gitleaks", Severity: "CRITICAL", File: "old.py", Line: 1, Rule: "r", Message: "m", Commit: "aaa", Preexisting: true},
+		{Tool: "gitleaks", Severity: "CRITICAL", File: "new.py", Line: 1, Rule: "r", Message: "m", Commit: "bbb"},
+	})
+	require.NoError(t, err)
+
+	var doc struct {
+		Runs []struct {
+			Results []struct {
+				Locations []struct {
+					PhysicalLocation struct {
+						ArtifactLocation struct {
+							URI string `json:"uri"`
+						} `json:"artifactLocation"`
+					} `json:"physicalLocation"`
+				} `json:"locations"`
+				Properties map[string]any `json:"properties"`
+			} `json:"results"`
+		} `json:"runs"`
+	}
+	require.NoError(t, json.Unmarshal(out, &doc))
+	results := doc.Runs[0].Results
+	require.Len(t, results, 2, "no result is dropped")
+	assert.Equal(t, true, results[0].Properties["preexisting"])
+	assert.Equal(t, "gitleaks", results[0].Properties["originTool"])
+	assert.NotContains(t, results[1].Properties, "preexisting")
+}

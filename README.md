@@ -55,7 +55,7 @@ jobs:
 
 > **Nota sobre el instalador de trivy:** el script `install.sh` se descarga desde la rama `main` de trivy, no desde un release fijo (la versión `v0.72.0` sí queda fijada). Para máxima seguridad, descarga el binario del [release de trivy](https://github.com/aquasecurity/trivy/releases) y verifica su checksum.
 
-> **`fetch-depth: 0` es importante.** Por defecto, `actions/checkout` descarga solo el último commit. Una clave que se subió y luego se borró sigue en el historial, pero gitleaks no puede verla. Si copiaste una versión anterior de este ejemplo, agrega esas dos líneas. Desde `v1.1.1`, PipelineGuard avisa en el reporte cuando el clon es superficial. Con el historial completo también aparecen claves antiguas y de otras ramas; con `enforce: true`, pueden bloquear el PR hasta que las resuelvas. Si alguna es real, **revócala primero**: borrarla del código no basta.
+> **`fetch-depth: 0` es importante.** Por defecto, `actions/checkout` descarga solo el último commit. Una clave que se subió y luego se borró sigue en el historial, pero gitleaks no puede verla. Si copiaste una versión anterior de este ejemplo, agrega esas dos líneas. Desde `v1.1.1`, PipelineGuard avisa en el reporte cuando el clon es superficial. Con el historial completo también aparecen claves antiguas y de otras ramas. Desde `v1.2.0`, en un Pull Request el reporte las separa: `### En este PR` (lo nuevo y las dependencias) y `### Claves que ya estaban en el historial`. Por defecto (`fail_on: all`) todas pueden bloquear el PR con `enforce: true`; con `fail_on: new` solo bloquean las nuevas. Las antiguas **no se arreglan solas**: siguen expuestas, así que, si alguna es real, **revócala primero**: borrarla del código no basta. La separación solo ocurre en eventos `pull_request` (donde GitHub define `GITHUB_BASE_REF`) y no se aplica a trivy.
 
 Con eso, sin `.pipelineguard.yml`, corre con la configuración por defecto: ambos escáneres activos y modo informativo (los hallazgos no fallan el build).
 
@@ -65,9 +65,10 @@ El binario **sigue a la versión de la Action**: con `@v1` se instala el último
 
 ## Revisar en tu equipo antes de publicar
 
-> Disponible a partir de `v1.2.0`, todavía sin publicar. Para probarlo ahora, compila el proyecto con `go build ./cmd/pipelineguard`.
+Disponible desde `v1.2.0`. Necesitas git, [gitleaks](https://github.com/gitleaks/gitleaks#installing) y [trivy](https://trivy.dev/docs/latest/getting-started/installation/) instalados.
 
-Con gitleaks y trivy instalados, ejecuta esto dentro de tu proyecto:
+1. Descarga el archivo para tu sistema desde [Releases](https://github.com/CamiloUrrea/PipelineGuard/releases/latest), descomprímelo y pon `pipelineguard` en una carpeta de tu `PATH`. También puedes clonar este repositorio y compilarlo con `go build ./cmd/pipelineguard`.
+2. Ejecuta esto dentro de tu proyecto:
 
 ```sh
 pipelineguard check
@@ -78,7 +79,7 @@ Busca claves en el historial, en los cambios sin commit y en los archivos nuevos
 - `--for-agent` genera instrucciones para pegar en tu agente de código, sin el valor de ninguna clave.
 - `--offline` evita que trivy descargue su base de vulnerabilidades. Tu código nunca sale de tu equipo.
 
-Más detalles en [`docs/check.md`](docs/check.md).
+Más detalles en [`docs/check.md`](docs/check.md). Si algo sobra, falta o no se entiende, [abre un issue](https://github.com/CamiloUrrea/PipelineGuard/issues). No pegues claves reales.
 
 ## Configuración (opcional)
 
@@ -91,6 +92,7 @@ scanners:
 
 enforce: true              # si es true, falla el build al superar fail_threshold
 fail_threshold: CRITICAL   # CRITICAL | HIGH | MEDIUM
+fail_on: new               # desde v1.2.0. all (default) | new: en un PR, las claves antiguas no hacen fallar el build (siguen en el reporte)
 
 severity_weights:
   CRITICAL: 10
@@ -120,7 +122,7 @@ Este README cubre lo esencial para usarlo. Para el diseño interno, decisiones d
 
 ## Estado del proyecto
 
-- **Versión estable publicada: `v1.1.1`.** El tag flotante `v1` apunta a ella.
+- **Versión estable publicada: `v1.2.0`.** El tag flotante `v1` apunta a ella.
 - **Validado** en ejecuciones reales de GitHub Actions (runner `ubuntu-24.04`):
   - Con `@v1`, `install.sh` resuelve `v1` a `v1.1.0`, descarga `pipelineguard_1.1.0_linux_amd64.tar.gz` y verifica su checksum.
   - Con la Action fijada a un tag completo (p. ej. `@v1.1.0-rc.1`) y sin input `version:`, se instala el binario de ese tag (`github.action_ref`).
@@ -135,8 +137,9 @@ Este README cubre lo esencial para usarlo. Para el diseño interno, decisiones d
 - **Errores de git (hasta `v1.1.0`):** si git no podía leer el repositorio (p. ej. "dubious ownership" en un job con contenedor), el reporte decía "0 hallazgos". Desde `v1.1.1` es un fallo de la herramienta (exit `2`).
 - **PRs desde forks:** GitHub les da un `GITHUB_TOKEN` de solo lectura, así que la publicación del comentario y la subida del SARIF pueden fallar. Eso solo genera un aviso y el reporte queda en el resumen del job; el job no falla por eso (sí si falla el gate). No se ha probado con un fork real. Con `v1.0.x` el comportamiento es el anterior: el job falla.
 - **Repos privados sin GitHub Advanced Security:** la subida del SARIF (`upload-sarif`) puede fallar, porque code scanning no está disponible. Mismo tratamiento que en los forks: aviso y el gate decide; con `v1.0.x`, job en rojo. Tampoco se ha probado en un repo así.
+- **Claves nuevas y antiguas (desde `v1.2.0`):** se distinguen por commit, solo en eventos `pull_request` y para gitleaks; las dependencias de trivy no se clasifican. Si no se puede comparar con la rama base (o el clon es superficial), todo cuenta como nuevo y el reporte avisa. Hasta `v1.1.1` no se distinguían.
 - `semgrep` no está implementado ni en el roadmap: `scanners.semgrep` se sigue aceptando por compatibilidad, pero se ignora (con `true`, el binario lo avisa en stderr).
-- `ignore_paths` se acepta en la configuración pero no se aplica: los hallazgos en esas rutas siguen apareciendo. Está pendiente, sin versión asignada.
+- **`ignore_paths` (hasta `v1.1.1`):** se aceptaba en la configuración pero no hacía nada. Desde `v1.2.0` sí se aplica (ver [`docs/config.md`](docs/config.md)); un archivo que ya lo tenía puede empezar a ocultar hallazgos al actualizar, y el reporte dice cuántos ocultó. Es un subconjunto de `.gitignore` y no admite `!`.
 - **Fijar la versión en `v1.0.x`:** `uses: CamiloUrrea/PipelineGuard/action@v1.0.0` fija los scripts de la Action, pero el binario se resuelve aparte con el input `version` (default `v1` en esas versiones), así que igual instala el último release `1.x`. Para fijar también el binario, agrega `with: { version: v1.0.0 }`. En `v1.1.0` el binario sigue a la versión de la Action (ver [Qué versión del binario se instala](#qué-versión-del-binario-se-instala)).
 - **Windows y macOS:** se publican binarios para ambos, pero no se han probado en un runner real.
 - **Ubuntu 26:** sin probar; las ejecuciones reales cayeron en runners `ubuntu-24.04`.

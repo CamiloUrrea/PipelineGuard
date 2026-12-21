@@ -69,28 +69,49 @@ func messageWithContext(f parsers.Finding) string {
 	return fmt.Sprintf("%s (commit %s)", f.Message, commit)
 }
 
-// GenerateMarkdown builds the PR-comment Markdown report.
+// Options are the extra facts GenerateMarkdownWith can show. The zero value
+// gives the same report as GenerateMarkdown.
+type Options struct {
+	// IgnoredByPath is how many findings ignore_paths removed before the report.
+	// When positive, the report says so: they are not "no findings".
+	IgnoredByPath int
+}
+
+// GenerateMarkdown builds the PR-comment Markdown report with no extra options.
+// See GenerateMarkdownWith.
+func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity map[string]int, coverageNotices []string) string {
+	return GenerateMarkdownWith(findings, score, countsBySeverity, coverageNotices, Options{})
+}
+
+// GenerateMarkdownWith builds the PR-comment Markdown report.
 //
 //   - Always: a title line with the total risk score.
 //   - If countsBySeverity is non-empty: a summary table of counts, in
 //     severityDisplayOrder, listing only the severities present.
 //   - Each coverage notice, right below the title: something that could not be
 //     reviewed must be seen before the results.
+//   - If opts.IgnoredByPath > 0: a line saying how many findings ignore_paths
+//     hid, below the coverage notices.
 //   - If findings is empty: a short "no findings" line (no empty table), which
-//     claims nothing beyond what was reviewed when there are coverage notices.
+//     claims nothing beyond what was reviewed when there are coverage notices,
+//     and nothing beyond what ignore_paths left in view when it hid findings.
 //   - Otherwise: a detail table sorted by severity (severityDisplayOrder) and,
 //     within a severity, by file name. Every text cell goes through
 //     escapeTableCell so a "|" inside a finding cannot break the table.
 //   - The detail table lists at most maxDetailRows rows and the whole report
 //     stays within maxMarkdownChars; when rows are omitted, a notice says how
 //     many and points to the Security tab / SARIF for the full list.
-func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity map[string]int, coverageNotices []string) string {
+func GenerateMarkdownWith(findings []parsers.Finding, score int, countsBySeverity map[string]int, coverageNotices []string, opts Options) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "## 🛡️ PipelineGuard — Risk Score: %d\n", score)
 
 	for _, notice := range coverageNotices {
 		fmt.Fprintf(&b, "\n> ⚠️ **Revisión incompleta:** %s\n", notice)
+	}
+
+	if opts.IgnoredByPath > 0 {
+		fmt.Fprintf(&b, "\n> ℹ️ Se ignoraron %d hallazgo(s) por ignore_paths.\n", opts.IgnoredByPath)
 	}
 
 	if len(countsBySeverity) > 0 {
@@ -104,6 +125,14 @@ func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity ma
 	}
 
 	if len(findings) == 0 {
+		switch {
+		case opts.IgnoredByPath > 0 && len(coverageNotices) > 0:
+			b.WriteString("\nNo quedaron hallazgos fuera de ignore_paths en lo que se pudo revisar.\n")
+			return b.String()
+		case opts.IgnoredByPath > 0:
+			b.WriteString("\nNo quedaron hallazgos fuera de ignore_paths.\n")
+			return b.String()
+		}
 		if len(coverageNotices) > 0 {
 			b.WriteString("\nNo se encontraron hallazgos en lo que se pudo revisar.\n")
 			return b.String()
@@ -112,9 +141,15 @@ func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity ma
 		return b.String()
 	}
 
+	// New findings first, so that truncation drops the old ones first; then by
+	// severity and file. Without Preexisting findings the first key is constant
+	// and the order is the one it always was.
 	sorted := make([]parsers.Finding, len(findings))
 	copy(sorted, findings)
 	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Preexisting != sorted[j].Preexisting {
+			return !sorted[i].Preexisting
+		}
 		ri, rj := severityRank(sorted[i].Severity), severityRank(sorted[j].Severity)
 		if ri != rj {
 			return ri < rj
@@ -123,45 +158,87 @@ func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity ma
 	})
 
 	rows := make([]string, len(sorted))
+	newCount := 0
 	for i, f := range sorted {
 		rows[i] = fmt.Sprintf("| %s | %s | %s:%d | %s | %s |\n",
 			escapeTableCell(f.Severity), escapeTableCell(f.Tool), escapeTableCell(f.File),
 			f.Line, escapeTableCell(f.Rule), escapeTableCell(messageWithContext(f)))
-	}
-
-	const tableHeader = "\n| Severidad | Herramienta | Archivo:Línea | Regla | Mensaje |\n|---|---|---|---|---|\n"
-
-	// Keep at most maxDetailRows, then drop rows from the end (least severe)
-	// until the whole comment fits in maxMarkdownChars.
-	shown := min(len(rows), maxDetailRows)
-	length := utf8.RuneCountInString(b.String()) + utf8.RuneCountInString(tableHeader)
-	for _, r := range rows[:shown] {
-		length += utf8.RuneCountInString(r)
-	}
-	for shown > 0 && length+utf8.RuneCountInString(truncationNotice(shown, len(rows))) > maxMarkdownChars {
-		shown--
-		length -= utf8.RuneCountInString(rows[shown])
-	}
-
-	if shown > 0 {
-		b.WriteString(tableHeader)
-		for _, r := range rows[:shown] {
-			b.WriteString(r)
+		if !f.Preexisting {
+			newCount++
 		}
 	}
-	b.WriteString(truncationNotice(shown, len(rows)))
+	split := newCount < len(sorted)
+
+	// Keep at most maxDetailRows, then drop rows from the end (the old ones
+	// first, then the least severe) until the whole comment fits in
+	// maxMarkdownChars.
+	shown := min(len(rows), maxDetailRows)
+	prefix := utf8.RuneCountInString(b.String())
+	for shown > 0 && prefix+utf8.RuneCountInString(detail(rows, shown, newCount, split))+
+		utf8.RuneCountInString(truncationNotice(shown, len(rows), split)) > maxMarkdownChars {
+		shown--
+	}
+
+	b.WriteString(detail(rows, shown, newCount, split))
+	b.WriteString(truncationNotice(shown, len(rows), split))
 
 	return b.String()
 }
 
-// truncationNotice is the line appended below the detail table when only shown
-// of total findings are listed; it is empty when nothing was omitted.
-func truncationNotice(shown, total int) string {
+const tableHeader = "\n| Severidad | Herramienta | Archivo:Línea | Regla | Mensaje |\n|---|---|---|---|---|\n"
+
+// detail renders the first shown rows. rows[:newCount] are findings of the pull
+// request; with split, the rest go under their own heading.
+func detail(rows []string, shown, newCount int, split bool) string {
+	var b strings.Builder
+	if !split {
+		if shown > 0 {
+			b.WriteString(tableHeader)
+			for _, r := range rows[:shown] {
+				b.WriteString(r)
+			}
+		}
+		return b.String()
+	}
+
+	b.WriteString("\n### En este PR\n")
+	switch shownNew := min(shown, newCount); {
+	case newCount == 0:
+		b.WriteString("\nNo hay hallazgos nuevos en este PR.\n")
+	case shownNew == 0:
+		b.WriteString("\nNo se muestran por el límite de tamaño del comentario (ver el aviso al final).\n")
+	default:
+		b.WriteString(tableHeader)
+		for _, r := range rows[:shownNew] {
+			b.WriteString(r)
+		}
+	}
+
+	b.WriteString("\n### Claves que ya estaban en el historial\n")
+	b.WriteString("\nEstas claves no son de este PR, pero siguen expuestas y deben revocarse.\n")
+	if shown > newCount {
+		b.WriteString(tableHeader)
+		for _, r := range rows[newCount:shown] {
+			b.WriteString(r)
+		}
+	} else {
+		b.WriteString("\nNo se muestran por el límite de tamaño del comentario (ver el aviso al final).\n")
+	}
+	return b.String()
+}
+
+// truncationNotice is the line appended below the detail when only shown of
+// total findings are listed; it is empty when nothing was omitted.
+func truncationNotice(shown, total int, split bool) string {
 	if shown >= total {
 		return ""
 	}
-	return fmt.Sprintf("\n> ⚠️ Se muestran %d de %d hallazgos (los de mayor severidad); se omitieron %d "+
+	which := "los de mayor severidad"
+	if split {
+		which = "los de este PR primero y, dentro de cada grupo, los de mayor severidad"
+	}
+	return fmt.Sprintf("\n> ⚠️ Se muestran %d de %d hallazgos (%s); se omitieron %d "+
 		"para no exceder el límite de tamaño de los comentarios de GitHub. "+
 		"El detalle completo está en la pestaña **Security** del repositorio y en el archivo SARIF.\n",
-		shown, total, total-shown)
+		shown, total, which, total-shown)
 }

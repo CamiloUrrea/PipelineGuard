@@ -69,6 +69,17 @@ No importa cuántos hallazgos `CRITICAL` haya.
    false, "enforce=true: ningún hallazgo alcanzó el umbral <FailThreshold>; el build no falla"
    ```
 
+### `fail_on: new`
+
+Con `cfg.FailOn == "new"` (desde v1.2.0), en el paso 2 los hallazgos con
+`Finding.Preexisting == true` (claves que ya estaban en el historial antes del PR)
+**no se cuentan**. Si se dejó fuera alguno que igualaba o superaba el umbral, el
+`reason` termina con
+`(fail_on=new: no cuentan <n> clave(s) que ya estaban en el historial y también alcanzan el umbral)`,
+tanto si el build falla (por otros hallazgos) como si no. Con `fail_on: all`
+(default) `Preexisting` se ignora. El score y los conteos no pasan por aquí: siguen
+incluyendo todo.
+
 ## Ejemplos de escenarios
 
 | `Enforce` | `FailThreshold` | Severidades de los hallazgos | `fail` | Motivo |
@@ -79,6 +90,9 @@ No importa cuántos hallazgos `CRITICAL` haya.
 | `true`    | `MEDIUM`        | `[HIGH]`                     | `true` | `HIGH` (rank 3) supera `MEDIUM` (rank 2). |
 | `true`    | `MEDIUM`        | `[MEDIUM]`                   | `true` | Coincidencia exacta: `>=` incluye el umbral. |
 | `true`    | `CRITICAL`      | `[]` (vacío)                 | `false`| No hay hallazgos que evaluar. |
+| `true` + `fail_on: new` | `CRITICAL` | `[CRITICAL (antigua)]` | `false` | Se omite 1 clave antigua; el motivo lo dice. |
+| `true` + `fail_on: new` | `CRITICAL` | `[CRITICAL (antigua), CRITICAL (nueva)]` | `true` | Solo cuenta la nueva. |
+| `true` + `fail_on: all` | `CRITICAL` | `[CRITICAL (antigua)]` | `true` | Comportamiento de siempre. |
 
 ## Cómo correr los tests
 

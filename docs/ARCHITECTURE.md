@@ -17,8 +17,7 @@ El valor del proyecto no está en la detección (eso ya lo hacen bien las herram
 - Distribución como composite action + binario en GitHub Releases.
 
 ### Fuera de alcance para v1 (roadmap)
-- **Pendiente, sin versión asignada** — aplicación real de `ignore_paths` (hoy se acepta en el YAML pero no se aplica).
-- **v1.2** — `pipelineguard check`: revisión local antes de publicar (ver `docs/check.md`); separar las claves nuevas del PR de las antiguas, según su commit; aplicar `ignore_paths`.
+- **v1.2** — `pipelineguard check`: revisión local antes de publicar (ver `docs/check.md`); separar las claves nuevas del PR de las antiguas, según su commit (hecho; trivy no se clasifica); aplicar `ignore_paths` (hecho).
 - **v1.3** — soporte para Checkov/tfsec (IaC).
 - **v1.4** — firma de binarios con cosign (Sigstore) para trazabilidad de la cadena de suministro.
 - Futuro — dashboard web con tendencia histórica del risk score por repo.
@@ -81,6 +80,7 @@ pipelineguard/
 │   ├── report/              # generación de Markdown (con truncado para el límite de GitHub) y SARIF
 │   ├── orchestrator/        # une todo: escáneres → parsers → scoring → report → policy
 │   ├── check/               # revisión local: áreas, explicación de cada problema y salida
+│   ├── ignore/              # reglas de ignore_paths (subconjunto de .gitignore)
 │   ├── gitrepo/             # consultas a git: clon superficial, línea actual de un hallazgo
 │   └── scanners/            # ejecución real de gitleaks/trivy (os/exec + timeout)
 ├── action/
@@ -136,7 +136,7 @@ Mapeo de severidad nativa → enum unificado:
 ## 7. Modelo de severidad y comportamiento por defecto
 
 - **Por defecto, PipelineGuard es informativo**: los **hallazgos** nunca hacen fallar el build, solo se reportan. Un **fallo de la herramienta** (exit code `2`) sí hace fallar el job también en modo informativo: un escaneo roto nunca se hace pasar por "0 hallazgos".
-- El equipo activa el enforcement explícitamente en `.pipelineguard.yml` (`enforce: true` + `fail_threshold`). La regla es: el build falla si **algún hallazgo** tiene severidad **igual o mayor** que `fail_threshold` (`policy.ShouldFail`). El umbral se compara **hallazgo por hallazgo**, no contra el risk score total.
+- El equipo activa el enforcement explícitamente en `.pipelineguard.yml` (`enforce: true` + `fail_threshold`). La regla es: el build falla si **algún hallazgo** tiene severidad **igual o mayor** que `fail_threshold` (`policy.ShouldFail`). El umbral se compara **hallazgo por hallazgo**, no contra el risk score total. Desde v1.2.0, `fail_on: new` deja fuera las claves que ya estaban en el historial antes del PR (se distinguen por commit usando `GITHUB_BASE_REF`; ver `docs/config.md`).
 - En el comentario del PR, la tabla de detalle se ordena por severidad (**CRITICAL primero**) y hay una tabla resumen de conteos. No hay otro énfasis visual especial para los CRITICAL (ver `docs/report.md`).
 - Risk score = suma ponderada de hallazgos por severidad (pesos configurables, default: CRITICAL=10, HIGH=5, MEDIUM=2, LOW=1, INFO=0). Es informativo: **no** interviene en la decisión de enforcement.
 - **Exit codes del binario**: `0` = OK (o modo informativo), `1` = violación real (enforce + algún hallazgo ≥ umbral), `2` = fallo de la herramienta (config inválida, escáner que falla o supera el timeout, error de E/S, uso incorrecto de la CLI). En la Action, `gate.sh` convierte ese código en el resultado del job (ver `docs/cmd.md` y `docs/action-gate.md`).
@@ -151,6 +151,7 @@ scanners:
 
 enforce: false             # si es true, falla si ALGÚN hallazgo alcanza fail_threshold
 fail_threshold: CRITICAL   # CRITICAL | HIGH | MEDIUM
+fail_on: all               # all | new: con new, las claves anteriores al PR no cuentan para el umbral
 
 severity_weights:
   CRITICAL: 10
@@ -160,9 +161,8 @@ severity_weights:
   INFO: 0
 ```
 
-> `ignore_paths` (lista de globs) se **acepta** en el YAML, pero **no se aplica**
-> (ni en v1.0.x ni en v1.1.0): ningún código filtra hallazgos ni rutas con él.
-> Está pendiente, sin versión asignada (ver `docs/config.md`).
+> `ignore_paths` (lista de reglas tipo `.gitignore`) se **aplica desde v1.2.0**;
+> hasta v1.1.1 se aceptaba y no hacía nada (ver `docs/config.md`).
 
 ## 9. Salidas
 
@@ -192,7 +192,6 @@ severity_weights:
 |---|---|
 | v1.0 | gitleaks + trivy, modo informativo, comentario en PR + SARIF |
 | v1.1 | publicada: el binario sigue a la versión de la Action; SARIF y comentario como integraciones opcionales; reporte en el resumen del job |
-| v1.2 | `pipelineguard check` en local; claves nuevas y antiguas por separado; `ignore_paths` |
+| v1.2 | `pipelineguard check` en local; claves nuevas y antiguas por separado (`fail_on`, por commit, solo en PRs); `ignore_paths` (aplicado) |
 | v1.3 | soporte IaC (Checkov/tfsec) |
 | v1.4 | firma de binarios con cosign |
-| Sin versión asignada | aplicar `ignore_paths` (pendiente) |
