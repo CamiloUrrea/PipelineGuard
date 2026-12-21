@@ -27,6 +27,7 @@ type trivyVulnerability struct {
 	VulnerabilityID  string `json:"VulnerabilityID"`
 	PkgName          string `json:"PkgName"`
 	InstalledVersion string `json:"InstalledVersion"`
+	FixedVersion     string `json:"FixedVersion"`
 	Title            string `json:"Title"`
 	Severity         string `json:"Severity"`
 }
@@ -48,6 +49,7 @@ type trivyVulnerability struct {
 //	Line     = 0 (trivy reports no line for dependency vulnerabilities)
 //	Rule     = VulnerabilityID
 //	Message  = "<Title> (<PkgName>@<InstalledVersion>)"
+//	Package, InstalledVersion, FixedVersion = PkgName, InstalledVersion, FixedVersion
 func ParseTrivy(raw []byte) ([]Finding, error) {
 	var report trivyReport
 	if err := json.Unmarshal(raw, &report); err != nil {
@@ -65,6 +67,9 @@ func ParseTrivy(raw []byte) ([]Finding, error) {
 				Rule:     vuln.VulnerabilityID,
 				Message: fmt.Sprintf("%s (%s@%s)",
 					vuln.Title, vuln.PkgName, vuln.InstalledVersion),
+				Package:          vuln.PkgName,
+				InstalledVersion: vuln.InstalledVersion,
+				FixedVersion:     vuln.FixedVersion,
 			})
 		}
 	}

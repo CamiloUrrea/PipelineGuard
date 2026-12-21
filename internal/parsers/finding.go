@@ -36,4 +36,15 @@ type Finding struct {
 	// HEAD anymore, so Line only makes sense at Commit. It does NOT mean the
 	// issue is solved: a leaked secret stays in the history.
 	LineGone bool
+
+	// Fingerprint identifies a gitleaks finding in a .gitleaksignore file. It
+	// never contains the secret.
+	Fingerprint string
+
+	// Package, InstalledVersion and FixedVersion describe a vulnerable
+	// dependency (trivy only). FixedVersion is empty when there is no fix yet,
+	// and may list one version per maintained branch ("1.2.4, 2.0.1").
+	Package          string
+	InstalledVersion string
+	FixedVersion     string
 }

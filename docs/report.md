@@ -51,7 +51,7 @@ después de todas las conocidas.
 | `Herramienta`   | `Finding.Tool`                |
 | `Archivo:Línea` | `Finding.File` + `":"` + `Finding.Line` |
 | `Regla`         | `Finding.Rule`                |
-| `Mensaje`       | `Finding.Message`, más el commit (10 caracteres) si el hallazgo viene del historial y un aviso si esa línea ya no está en el archivo actual |
+| `Mensaje`       | `Finding.Message`, más el commit (10 caracteres) si el hallazgo viene del historial y un aviso si esa línea ya no está en el archivo actual. En dependencias, la versión que corrige el problema |
 
 ### Escape de `|` en las celdas
 

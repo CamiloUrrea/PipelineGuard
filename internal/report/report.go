@@ -48,9 +48,17 @@ func escapeTableCell(s string) string {
 // shortCommitLen is how many characters of a commit id are shown to the user.
 const shortCommitLen = 10
 
-// messageWithCommit returns the finding's message plus, when it comes from the
+// messageWithContext returns the finding's message plus, when it comes from the
 // git history, the commit and whether the reported line is still in the file.
-func messageWithCommit(f parsers.Finding) string {
+//
+// For a dependency, it adds the version that fixes it.
+func messageWithContext(f parsers.Finding) string {
+	if f.Package != "" {
+		if f.FixedVersion == "" {
+			return f.Message + " (sin corrección disponible)"
+		}
+		return fmt.Sprintf("%s (corregido en %s)", f.Message, f.FixedVersion)
+	}
 	if f.Commit == "" {
 		return f.Message
 	}
@@ -118,7 +126,7 @@ func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity ma
 	for i, f := range sorted {
 		rows[i] = fmt.Sprintf("| %s | %s | %s:%d | %s | %s |\n",
 			escapeTableCell(f.Severity), escapeTableCell(f.Tool), escapeTableCell(f.File),
-			f.Line, escapeTableCell(f.Rule), escapeTableCell(messageWithCommit(f)))
+			f.Line, escapeTableCell(f.Rule), escapeTableCell(messageWithContext(f)))
 	}
 
 	const tableHeader = "\n| Severidad | Herramienta | Archivo:Línea | Regla | Mensaje |\n|---|---|---|---|---|\n"

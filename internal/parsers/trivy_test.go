@@ -39,6 +39,7 @@ func TestParseTrivy_MapsFieldsFromFixture(t *testing.T) {
 			Line:     0,
 			Rule:     "CVE-2024-12345",
 			Message:  "example: buffer overflow in parser (github.com/example/vulnerable-pkg@1.2.3)",
+			Package:  "github.com/example/vulnerable-pkg", InstalledVersion: "1.2.3", FixedVersion: "1.2.4",
 		},
 		{
 			Tool:     "trivy",
@@ -47,6 +48,7 @@ func TestParseTrivy_MapsFieldsFromFixture(t *testing.T) {
 			Line:     0,
 			Rule:     "CVE-2023-99999",
 			Message:  "example: information disclosure via verbose errors (github.com/example/leaky-lib@0.5.0)",
+			Package:  "github.com/example/leaky-lib", InstalledVersion: "0.5.0", FixedVersion: "0.6.0",
 		},
 		{
 			Tool:     "trivy",
@@ -55,6 +57,7 @@ func TestParseTrivy_MapsFieldsFromFixture(t *testing.T) {
 			Line:     0,
 			Rule:     "GHSA-xxxx-yyyy-zzzz",
 			Message:  "example: unspecified issue pending analysis (github.com/example/mystery-mod@2.0.1)",
+			Package:  "github.com/example/mystery-mod", InstalledVersion: "2.0.1", FixedVersion: "",
 		},
 	}
 

@@ -241,16 +241,23 @@ func TestGenerateMarkdown_CoverageNotice(t *testing.T) {
 	assert.Less(t, strings.Index(md, "Revisión incompleta"), strings.Index(md, "a.py:1"))
 }
 
-func TestMessageWithCommit(t *testing.T) {
+func TestMessageWithContext(t *testing.T) {
 	f := parsers.Finding{Message: "m"}
-	assert.Equal(t, "m", messageWithCommit(f))
+	assert.Equal(t, "m", messageWithContext(f))
 
 	f.Commit = "0123456789abcdef0123456789abcdef01234567"
-	assert.Equal(t, "m (commit 0123456789)", messageWithCommit(f))
+	assert.Equal(t, "m (commit 0123456789)", messageWithContext(f))
 
 	f.LineGone = true
-	assert.Contains(t, messageWithCommit(f), "commit 0123456789; esa línea ya no está en el archivo actual, pero sigue en el historial")
+	assert.Contains(t, messageWithContext(f), "commit 0123456789; esa línea ya no está en el archivo actual, pero sigue en el historial")
 
 	f.Commit = "abc"
-	assert.NotPanics(t, func() { messageWithCommit(f) })
+	assert.NotPanics(t, func() { messageWithContext(f) })
+}
+
+func TestMessageWithContext_FixedVersion(t *testing.T) {
+	f := parsers.Finding{Message: "m", Package: "lodash", FixedVersion: "4.17.21"}
+	assert.Equal(t, "m (corregido en 4.17.21)", messageWithContext(f))
+	f.FixedVersion = ""
+	assert.Equal(t, "m (sin corrección disponible)", messageWithContext(f))
 }
