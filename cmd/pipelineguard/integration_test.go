@@ -372,3 +372,13 @@ func TestIntegration_ShallowCloneWithABaseGivesOnlyTheShallowNotice(t *testing.T
 	assert.Contains(t, res.stdout, "clon superficial")
 	assert.NotContains(t, res.stdout, "no se distingue")
 }
+
+// TestMain drops the base branch that GitHub sets when these tests run for a
+// pull request: the temporary repositories have nothing to do with it. Tests
+// that need a base set their own.
+func TestMain(m *testing.M) {
+	if err := os.Unsetenv(baseRefEnv); err != nil {
+		panic(err)
+	}
+	os.Exit(m.Run())
+}
