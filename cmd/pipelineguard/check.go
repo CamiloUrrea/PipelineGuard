@@ -74,6 +74,7 @@ func runCheck(opts checkOptions, stdout, stderr io.Writer) int {
 		GitleaksStaged:   scanners.RunGitleaksStaged,
 		GitleaksWorktree: scanners.RunGitleaksWorktree,
 		Trivy:            func() ([]byte, error) { return scanners.RunTrivyLocal(opts.offline) },
+		ReadFile:         check.ReadProjectFile,
 	})
 
 	render := check.Text
@@ -94,7 +95,8 @@ func newCheckCmd() *cobra.Command {
 		Use:   "check",
 		Short: "Revisa el proyecto en tu equipo antes de publicarlo",
 		Long: "Busca claves en el historial, en los cambios sin commit y en los archivos nuevos,\n" +
-			"archivos .env expuestos y dependencias vulnerables. Explica cómo arreglar cada\n" +
+			"archivos .env expuestos, claves privadas en variables públicas del navegador y\n" +
+			"dependencias vulnerables. Explica cómo arreglar cada\n" +
 			"problema y qué no se pudo revisar.\n\n" +
 			"Sale con 0 si nada bloquea, 1 si algo alcanza fail_threshold y 2 si algún paso falló.",
 		Args:          cobra.NoArgs,

@@ -76,6 +76,7 @@ pipelineguard check
 
 Busca claves en el historial, en los cambios sin commit y en los archivos nuevos; archivos `.env` subidos a git, y dependencias vulnerables. Para cada problema explica por qué importa y cómo arreglarlo, y también dice qué no se pudo revisar.
 
+- Desde `v1.3.0` también avisa de claves privadas que un framework publica en el navegador por su prefijo, como `NEXT_PUBLIC_OPENAI_API_KEY`, aunque `.env` esté ignorado. Lo detecta por el nombre, sin leer el valor.
 - `--for-agent` genera instrucciones para pegar en tu agente de código, sin el valor de ninguna clave.
 - `--offline` evita que trivy descargue su base de vulnerabilidades. Tu código nunca sale de tu equipo.
 

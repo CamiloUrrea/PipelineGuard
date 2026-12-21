@@ -33,6 +33,10 @@ type Scanners struct {
 	GitleaksStaged   func() ([]byte, error)
 	GitleaksWorktree func(indexFile string) ([]byte, error)
 	Trivy            func() ([]byte, error)
+	// ReadFile reads a project file for the browser area. It must return
+	// ErrTooLarge and ErrNotRegular for files it does not read, and an error
+	// satisfying os.ErrNotExist for a file that is gone. See ReadProjectFile.
+	ReadFile func(path string) ([]byte, error)
 }
 
 // Item is one problem, already explained for someone without a security
@@ -188,6 +192,18 @@ func Run(cfg config.Config, repo Repo, sc Scanners) Result {
 			res.Ignored += hiddenDeps
 		}
 		res.Gaps = append(res.Gaps, gaps...)
+	}
+
+	// A repo.Files failure is already a gap above: there is nothing to read.
+	if repoErr == nil {
+		browser := browserSecrets(slices.Concat(tracked, untracked), ignored, sc.ReadFile)
+		res.Gaps = append(res.Gaps, browser.gaps...)
+		if browser.examined > 0 && len(browser.gaps) == 0 {
+			area(areaBrowser, browser.items, browser.hidden, nil)
+		} else {
+			res.Ignored += browser.hidden
+			items = append(items, browser.items...)
+		}
 	}
 
 	threshold := parsers.SeverityRank(cfg.FailThreshold)

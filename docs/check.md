@@ -30,10 +30,55 @@ PROBLEMAS". Las reglas están en `docs/config.md`.
 | Claves sin commit | `gitleaks git --pre-commit`: cambios preparados, sin preparar y archivos nuevos |
 | Archivos `.env` y de claves | Lista de archivos de git: `.env*`, `.dev.vars*`, `id_rsa`, `.p12`, `.pfx`, `.jks`, `.keystore` |
 | Dependencias | `trivy fs`, y archivos de versiones que faltan (p. ej. `package.json` sin lockfile) |
+| Claves en variables públicas del navegador (desde `v1.3.0`) | Nombres como `NEXT_PUBLIC_OPENAI_API_KEY` en el código y en archivos `.env*` |
 
 Un archivo ignorado por git, como un `.env` en `.gitignore`, no se revisa: es el
 lugar correcto para una clave. Los ejemplos (`.env.example`, `.env.sample`…)
 tampoco se marcan como archivos sensibles.
+
+## Claves privadas en variables públicas del navegador
+
+Desde `v1.3.0`. Los frameworks de frontend copian al JavaScript que descarga el
+visitante toda variable con un prefijo público (`NEXT_PUBLIC_`, `VITE_`,
+`EXPO_PUBLIC_`, `REACT_APP_`, `GATSBY_`, `NUXT_PUBLIC_`, `VUE_APP_`, `PUBLIC_`).
+Si el nombre es el de una clave privada, la clave queda publicada **aunque `.env`
+esté en `.gitignore`**. Es un error frecuente en código escrito con IA.
+
+Cada variable es un problema `CRÍTICO`, con todos los archivos y líneas donde
+aparece: primero el código y después los archivos `.env*`.
+
+**Qué se detecta.** Un nombre con prefijo público que, sin el prefijo, termina en
+`SECRET`, `SECRET_KEY`, `PRIVATE_KEY`, `SERVICE_ROLE_KEY`, `PASSWORD`, `AUTH_TOKEN`
+y similares; es o termina en `DATABASE_URL`, `POSTGRES_URL`, `MONGODB_URI`,
+`REDIS_URL`; o menciona un servicio que solo da claves de servidor (OpenAI,
+Anthropic, Gemini, Groq, Resend, SendGrid…) y termina en `KEY` o `TOKEN`.
+Se leen:
+
+- Código (`.js .jsx .ts .tsx .mjs .cjs .mts .cts .vue .svelte .astro`): solo lo
+  que realmente lee del entorno (`process.env.X`, `process.env["X"]`,
+  `import.meta.env.X`, `const { X } = import.meta.env`, y en SvelteKit lo que se
+  importa de `$env/static/public` o se lee con `env.X` desde `$env/dynamic/public`).
+  Los comentarios y los textos que solo mencionan el nombre no cuentan.
+- Archivos `.env` y `.env.*` (incluido `.env.example`, que documenta lo que usa la
+  app) que git ve. De cada línea solo se extrae el nombre: el valor no se guarda.
+
+**Qué no se marca, a propósito.** Claves públicas por diseño (`…_ANON_KEY`,
+`…_PUBLISHABLE_KEY`, `…_SITE_KEY`, la clave web de Firebase, DSN de Sentry,
+`VITE_API_KEY`, `VITE_MAPBOX_TOKEN`…), nombres que contienen los segmentos `ANON`,
+`PUBLISHABLE`, `PUBLIC` o `SITE`, y variables sin prefijo público
+(`OPENAI_API_KEY` en el servidor es lo correcto). También se omiten
+`node_modules`, `dist`, `build`, `out`, `.next`, `.nuxt`, `.svelte-kit`, `vendor`,
+`__tests__`, `*.test.*`, `*.spec.*` y `*.min.js`, los archivos de más de 1 MiB
+(se avisa en "No se pudo revisar"), y los enlaces simbólicos. Ante la duda no se
+avisa: un falso positivo cuesta más que un acierto perdido.
+
+**Límites.** Se detecta por el **nombre**: PipelineGuard no lee el valor, así que
+puede avisar de una variable que en realidad no es secreta. Para ocultarla usa
+`ignore_paths` o cambia el nombre. No ve prefijos propios (como `envPrefix` de
+Vite) ni lecturas indirectas (`const e = process.env; e.NEXT_PUBLIC_X`, o un nombre
+armado con texto). El área solo aparece como "revisada" si había archivos de
+código o `.env*` y todos se leyeron; en un proyecto sin ellos (Go, Python…) no se
+dice nada.
 
 ## Códigos de salida
 
@@ -71,6 +116,9 @@ listan sin cambiar el código de salida. Un fallo sale con `2`.
   las claves por archivo y tipo, y las vulnerabilidades por dependencia: una sola
   actualización las resuelve. Si la dependencia es indirecta, el arreglo señala cuál
   de las tuyas la trae.
+- `internal/check/browser.go` — claves privadas en variables públicas: lector de
+  archivos acotado (sin enlaces simbólicos, máximo 1 MiB), lectura de nombres y
+  reglas de nombres. El lector se inyecta (`Scanners.ReadFile`).
 - `internal/check/render.go` — salida para terminal y para agentes.
 - `cmd/pipelineguard/check.go` — flags y códigos de salida.
 
