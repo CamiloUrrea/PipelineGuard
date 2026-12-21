@@ -7,8 +7,10 @@ subcomando `check`, para uso local, está en `docs/check.md`.
 ## Flujo
 
 1. Carga la configuración (`config.Load`).
-2. Corre el orquestador (`orchestrator.Run` con `scanners.RunGitleaks` /
-   `scanners.RunTrivy` ya inyectados).
+2. Corre el orquestador (`orchestrator.RunWithBase` con `scanners.RunGitleaks` /
+   `scanners.RunTrivy` ya inyectados y la rama base leída de la variable de entorno
+   `GITHUB_BASE_REF`, que GitHub define solo en eventos `pull_request`; vacía,
+   no se separan claves nuevas y antiguas).
 3. Escribe el reporte SARIF a disco (`--sarif-output`).
 4. Imprime el reporte Markdown a **stdout**.
 5. Sale con un código según el resultado (ver tabla abajo).

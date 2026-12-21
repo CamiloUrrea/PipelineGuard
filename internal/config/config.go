@@ -27,6 +27,7 @@ type Config struct {
 	Scanners        ScannersConfig `yaml:"scanners"`
 	Enforce         bool           `yaml:"enforce"`
 	FailThreshold   string         `yaml:"fail_threshold"`
+	FailOn          string         `yaml:"fail_on"`
 	IgnorePaths     []string       `yaml:"ignore_paths"`
 	SeverityWeights map[string]int `yaml:"severity_weights"`
 }
@@ -38,6 +39,15 @@ var validFailThresholds = map[string]struct{}{
 	"HIGH":     {},
 	"MEDIUM":   {},
 }
+
+// Values of Config.FailOn.
+const (
+	// FailOnAll counts every finding towards fail_threshold.
+	FailOnAll = "all"
+	// FailOnNew leaves out the secrets that were already in the history before
+	// the pull request.
+	FailOnNew = "new"
+)
 
 // DefaultConfig returns the configuration used when .pipelineguard.yml is absent
 // (and, field by field, whenever the file omits a value).
@@ -58,6 +68,7 @@ func DefaultConfig() Config {
 		},
 		Enforce:         false,
 		FailThreshold:   "CRITICAL",
+		FailOn:          FailOnAll,
 		IgnorePaths:     nil,
 		SeverityWeights: weights,
 	}
@@ -72,10 +83,11 @@ func DefaultConfig() Config {
 // severity_weights (yaml.v3 decodes into the existing struct/map without
 // clearing untouched entries; this is covered by config_test.go).
 //
-// FailThreshold must be one of "CRITICAL", "HIGH", "MEDIUM" (case-sensitive);
-// anything else is a descriptive error. Every ignore_paths pattern must be
-// accepted by internal/ignore, otherwise the error names the pattern. Malformed YAML is returned as an error
-// wrapped with %w, never a panic.
+// FailThreshold must be one of "CRITICAL", "HIGH", "MEDIUM" and FailOn one of
+// "all", "new" (both case-sensitive); anything else is a descriptive error.
+// Every ignore_paths pattern must be accepted by internal/ignore, otherwise the
+// error names the pattern. Malformed YAML is returned as an error wrapped with
+// %w, never a panic.
 func Load(path string) (Config, error) {
 	cfg := DefaultConfig()
 
@@ -94,6 +106,10 @@ func Load(path string) (Config, error) {
 	if _, ok := validFailThresholds[cfg.FailThreshold]; !ok {
 		return Config{}, fmt.Errorf(
 			"invalid fail_threshold %q: must be one of CRITICAL, HIGH, MEDIUM", cfg.FailThreshold)
+	}
+
+	if cfg.FailOn != FailOnAll && cfg.FailOn != FailOnNew {
+		return Config{}, fmt.Errorf("invalid fail_on %q: must be one of all, new", cfg.FailOn)
 	}
 
 	if _, err := ignore.New(cfg.IgnorePaths); err != nil {

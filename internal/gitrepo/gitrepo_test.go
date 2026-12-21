@@ -158,3 +158,41 @@ func TestWorktreeIndex_RepositoryWithoutIndex(t *testing.T) {
 	require.NoError(t, err)
 	cleanup()
 }
+
+func TestCommitsSince(t *testing.T) {
+	src := newRepo(t)
+	old1 := commitFile(t, src, "a.txt", "one\n")
+	old2 := commitFile(t, src, "a.txt", "two\n")
+	clone := filepath.Join(t.TempDir(), "clone")
+	git(t, src, "clone", "-q", "file://"+filepath.ToSlash(src), clone)
+	git(t, clone, "checkout", "-q", "-b", "feature")
+	added1 := commitFile(t, clone, "b.txt", "x\n")
+	added2 := commitFile(t, clone, "b.txt", "y\n")
+	t.Chdir(clone)
+
+	t.Run("only what the branch adds", func(t *testing.T) {
+		commits, err := new(Repo).CommitsSince("main")
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{added1: true, added2: true}, commits)
+		assert.False(t, commits[old1])
+		assert.False(t, commits[old2])
+	})
+
+	t.Run("nothing when HEAD is the base", func(t *testing.T) {
+		git(t, clone, "checkout", "-q", "main")
+		defer git(t, clone, "checkout", "-q", "feature")
+		commits, err := new(Repo).CommitsSince("main")
+		require.NoError(t, err)
+		assert.Empty(t, commits)
+	})
+
+	t.Run("unknown base is an error", func(t *testing.T) {
+		_, err := new(Repo).CommitsSince("nope")
+		assert.Error(t, err)
+	})
+
+	t.Run("a name that looks like an option is just an unknown branch", func(t *testing.T) {
+		_, err := new(Repo).CommitsSince("--all")
+		assert.Error(t, err)
+	})
+}

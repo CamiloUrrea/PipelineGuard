@@ -141,9 +141,15 @@ func GenerateMarkdownWith(findings []parsers.Finding, score int, countsBySeverit
 		return b.String()
 	}
 
+	// New findings first, so that truncation drops the old ones first; then by
+	// severity and file. Without Preexisting findings the first key is constant
+	// and the order is the one it always was.
 	sorted := make([]parsers.Finding, len(findings))
 	copy(sorted, findings)
 	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Preexisting != sorted[j].Preexisting {
+			return !sorted[i].Preexisting
+		}
 		ri, rj := severityRank(sorted[i].Severity), severityRank(sorted[j].Severity)
 		if ri != rj {
 			return ri < rj
@@ -152,45 +158,87 @@ func GenerateMarkdownWith(findings []parsers.Finding, score int, countsBySeverit
 	})
 
 	rows := make([]string, len(sorted))
+	newCount := 0
 	for i, f := range sorted {
 		rows[i] = fmt.Sprintf("| %s | %s | %s:%d | %s | %s |\n",
 			escapeTableCell(f.Severity), escapeTableCell(f.Tool), escapeTableCell(f.File),
 			f.Line, escapeTableCell(f.Rule), escapeTableCell(messageWithContext(f)))
-	}
-
-	const tableHeader = "\n| Severidad | Herramienta | Archivo:Línea | Regla | Mensaje |\n|---|---|---|---|---|\n"
-
-	// Keep at most maxDetailRows, then drop rows from the end (least severe)
-	// until the whole comment fits in maxMarkdownChars.
-	shown := min(len(rows), maxDetailRows)
-	length := utf8.RuneCountInString(b.String()) + utf8.RuneCountInString(tableHeader)
-	for _, r := range rows[:shown] {
-		length += utf8.RuneCountInString(r)
-	}
-	for shown > 0 && length+utf8.RuneCountInString(truncationNotice(shown, len(rows))) > maxMarkdownChars {
-		shown--
-		length -= utf8.RuneCountInString(rows[shown])
-	}
-
-	if shown > 0 {
-		b.WriteString(tableHeader)
-		for _, r := range rows[:shown] {
-			b.WriteString(r)
+		if !f.Preexisting {
+			newCount++
 		}
 	}
-	b.WriteString(truncationNotice(shown, len(rows)))
+	split := newCount < len(sorted)
+
+	// Keep at most maxDetailRows, then drop rows from the end (the old ones
+	// first, then the least severe) until the whole comment fits in
+	// maxMarkdownChars.
+	shown := min(len(rows), maxDetailRows)
+	prefix := utf8.RuneCountInString(b.String())
+	for shown > 0 && prefix+utf8.RuneCountInString(detail(rows, shown, newCount, split))+
+		utf8.RuneCountInString(truncationNotice(shown, len(rows), split)) > maxMarkdownChars {
+		shown--
+	}
+
+	b.WriteString(detail(rows, shown, newCount, split))
+	b.WriteString(truncationNotice(shown, len(rows), split))
 
 	return b.String()
 }
 
-// truncationNotice is the line appended below the detail table when only shown
-// of total findings are listed; it is empty when nothing was omitted.
-func truncationNotice(shown, total int) string {
+const tableHeader = "\n| Severidad | Herramienta | Archivo:Línea | Regla | Mensaje |\n|---|---|---|---|---|\n"
+
+// detail renders the first shown rows. rows[:newCount] are findings of the pull
+// request; with split, the rest go under their own heading.
+func detail(rows []string, shown, newCount int, split bool) string {
+	var b strings.Builder
+	if !split {
+		if shown > 0 {
+			b.WriteString(tableHeader)
+			for _, r := range rows[:shown] {
+				b.WriteString(r)
+			}
+		}
+		return b.String()
+	}
+
+	b.WriteString("\n### En este PR\n")
+	switch shownNew := min(shown, newCount); {
+	case newCount == 0:
+		b.WriteString("\nNo hay hallazgos nuevos en este PR.\n")
+	case shownNew == 0:
+		b.WriteString("\nNo se muestran por el límite de tamaño del comentario (ver el aviso al final).\n")
+	default:
+		b.WriteString(tableHeader)
+		for _, r := range rows[:shownNew] {
+			b.WriteString(r)
+		}
+	}
+
+	b.WriteString("\n### Claves que ya estaban en el historial\n")
+	b.WriteString("\nEstas claves no son de este PR, pero siguen expuestas y deben revocarse.\n")
+	if shown > newCount {
+		b.WriteString(tableHeader)
+		for _, r := range rows[newCount:shown] {
+			b.WriteString(r)
+		}
+	} else {
+		b.WriteString("\nNo se muestran por el límite de tamaño del comentario (ver el aviso al final).\n")
+	}
+	return b.String()
+}
+
+// truncationNotice is the line appended below the detail when only shown of
+// total findings are listed; it is empty when nothing was omitted.
+func truncationNotice(shown, total int, split bool) string {
 	if shown >= total {
 		return ""
 	}
-	return fmt.Sprintf("\n> ⚠️ Se muestran %d de %d hallazgos (los de mayor severidad); se omitieron %d "+
+	which := "los de mayor severidad"
+	if split {
+		which = "los de este PR primero y, dentro de cada grupo, los de mayor severidad"
+	}
+	return fmt.Sprintf("\n> ⚠️ Se muestran %d de %d hallazgos (%s); se omitieron %d "+
 		"para no exceder el límite de tamaño de los comentarios de GitHub. "+
 		"El detalle completo está en la pestaña **Security** del repositorio y en el archivo SARIF.\n",
-		shown, total, total-shown)
+		shown, total, which, total-shown)
 }

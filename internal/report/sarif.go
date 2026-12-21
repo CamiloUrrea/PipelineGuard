@@ -50,6 +50,10 @@ type sarifResult struct {
 
 type sarifResultProps struct {
 	OriginTool string `json:"originTool"`
+	// Preexisting marks a secret that was already in the history before the
+	// pull request. It is left out otherwise, so reports without a base branch
+	// are unchanged.
+	Preexisting bool `json:"preexisting,omitempty"`
 }
 
 type sarifLocation struct {
@@ -99,6 +103,8 @@ func sarifLevel(severity string) string {
 //   - rules is deduplicated by Finding.Rule; the shortDescription text comes
 //     from the Message of the first finding carrying that rule.
 //   - properties.originTool preserves which scanner produced each result.
+//   - properties.preexisting is true, and only then present, for a secret that
+//     was already in the history before the pull request. No result is dropped.
 //   - a finding with Line == 0 ("unknown") or LineGone gets no region field:
 //     GitHub would highlight an unrelated line of the current file.
 //   - a finding from the git history names its commit in the message.
@@ -129,7 +135,7 @@ func GenerateSARIF(findings []parsers.Finding) ([]byte, error) {
 			RuleID:     f.Rule,
 			Level:      sarifLevel(f.Severity),
 			Message:    sarifText{Text: messageWithContext(f)},
-			Properties: sarifResultProps{OriginTool: f.Tool},
+			Properties: sarifResultProps{OriginTool: f.Tool, Preexisting: f.Preexisting},
 			Locations:  []sarifLocation{{PhysicalLocation: physical}},
 		})
 	}

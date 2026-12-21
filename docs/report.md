@@ -38,6 +38,26 @@ Estructura del Markdown generado:
    `maxDetailRows` filas; si se omite alguna, un aviso debajo de la tabla (ver
    "Truncado del comentario").
 
+### Claves nuevas y antiguas en un PR (v1.2.0)
+
+Solo si **al menos un** hallazgo tiene `Preexisting == true`, el detalle se divide
+en dos secciones. En cualquier otro caso el formato es el de siempre.
+
+1. `### En este PR`: los hallazgos nuevos y todas las dependencias (trivy no se
+   clasifica). Si no hay ninguno: `No hay hallazgos nuevos en este PR.`
+2. `### Claves que ya estaban en el historial`, con una frase: no son de este PR,
+   pero siguen expuestas y deben revocarse.
+
+El resumen por severidad y el risk score incluyen todo. Los límites de 100 filas y
+60.000 caracteres valen para el total de ambas secciones. Para el truncado, los
+hallazgos nuevos se ordenan **antes** que los antiguos (y dentro de cada grupo,
+por severidad y archivo), así que se omiten primero los antiguos; el aviso lo dice.
+Si de una sección no cabe ninguna fila, se escribe `No se muestran por el límite de
+tamaño del comentario` en lugar de dejarla vacía.
+
+En el SARIF, `properties.preexisting: true` marca esos resultados y se omite en el
+resto (`omitempty`); no se quita ningún resultado.
+
 ### Orden de despliegue
 
 ```go

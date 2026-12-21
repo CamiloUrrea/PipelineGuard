@@ -49,6 +49,7 @@ scanners:
 
 enforce: false           # si es true, el build falla si ALGÚN hallazgo alcanza fail_threshold
 fail_threshold: CRITICAL # CRITICAL | HIGH | MEDIUM
+fail_on: all             # all | new: con new, las claves que ya estaban en el historial no cuentan para el umbral
 
 severity_weights:
   CRITICAL: 10
@@ -65,6 +66,7 @@ severity_weights:
 | `scanners.semgrep` | `bool`           | Fuera del roadmap: se sigue **aceptando** en el YAML por compatibilidad, pero `internal/orchestrator` lo **ignora**: con `true` no corre semgrep ni da error, y el resultado es el mismo que con `false`. Desde el Bloque 22 sí se avisa: el binario imprime en **stderr** `pipelineguard: warning: scanners.semgrep está en true, pero semgrep no está implementado ni está en el roadmap: se ignora` (ver `docs/orchestrator.md`). |
 | `enforce`          | `bool`           | Si es `true`, el build falla cuando **algún** hallazgo tiene severidad **igual o mayor** que `fail_threshold`. Implementado en `policy.ShouldFail` (ver `docs/policy.md`); `cmd/pipelineguard` lo traduce en el exit code `1` (ver `docs/cmd.md`). Con `false` (default) el modo es informativo y nunca falla. |
 | `fail_threshold`   | `string`         | Umbral de **severidad** para el enforcement: `CRITICAL` \| `HIGH` \| `MEDIUM`. Se compara hallazgo por hallazgo; **no** tiene relación con el risk score total. |
+| `fail_on`          | `string`         | Desde v1.2.0. `all` (default, el comportamiento de siempre) o `new`. Con `new`, en un Pull Request los hallazgos `Preexisting` (claves de gitleaks cuyo commit no es de este PR) no cuentan para `fail_threshold`. El score, los conteos, el reporte y el SARIF los siguen incluyendo. Cualquier otro valor es un error de configuración (exit `2`). Ver "`fail_on`" abajo. |
 | `severity_weights` | `map[string]int` | Peso de cada severidad en el risk score. Sobreescribe los pesos por defecto llave por llave. |
 
 ### `ignore_paths`: se aplica desde v1.2.0
@@ -101,6 +103,26 @@ Es un subconjunto de `.gitignore`, implementado en `internal/ignore`:
 No se admite la negación (`!x`) ni los comentarios: una regla vacía, con `!`, con
 un `[` sin cerrar, con segmentos vacíos (`a//b`) o con `..` es un **error de
 configuración** (exit `2`) que nombra la regla. `Load` lo valida.
+
+### `fail_on`: claves nuevas frente a claves antiguas (v1.2.0)
+
+Con `fetch-depth: 0` gitleaks revisa todo el historial y todas las ramas, así que un
+PR también muestra claves que ya estaban. El binario lee la rama base de la
+variable de entorno `GITHUB_BASE_REF` (la define GitHub **solo** en eventos
+`pull_request`) y marca como `Preexisting` cada hallazgo de gitleaks cuyo commit
+no está en `git rev-list refs/remotes/origin/<base>..HEAD`.
+
+- `fail_on: all` (default): sin cambios; todo cuenta.
+- `fail_on: new`: lo `Preexisting` no cuenta para el umbral. Si con `enforce: true`
+  se dejó fuera alguna que sí lo alcanzaba, el motivo (stderr) dice cuántas.
+- Trivy no se clasifica: sus hallazgos no tienen commit, así que **siempre** cuentan.
+- Sin `GITHUB_BASE_REF` (un `push`, o en local) no se clasifica nada y todo cuenta
+  como nuevo; con `fail_on: new` el binario lo avisa en stderr.
+- Si hay rama base pero no se pudo comparar (por ejemplo, falta `origin/<base>`),
+  o el clon es superficial, tampoco se clasifica nada: todo cuenta como nuevo y el
+  reporte lo avisa (en un clon superficial, solo con el aviso de clon superficial).
+  Esto nunca hace fallar la herramienta.
+- `pipelineguard check` no cambia: no usa `fail_on`.
 
 ## Comportamiento de merge con los defaults
 

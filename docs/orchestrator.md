@@ -17,7 +17,13 @@ e imprimir el Markdown es trabajo de `cmd/pipelineguard` (Bloque 10,
 type ScannerFunc func() ([]byte, error)
 
 func Run(cfg config.Config, runGitleaks, runTrivy ScannerFunc, repo Repo) (Result, error)
+
+func RunWithBase(cfg config.Config, runGitleaks, runTrivy ScannerFunc, repo Repo, base string) (Result, error)
 ```
+
+`Run` es `RunWithBase` con `base == ""`. `base` es la rama a la que apunta el
+Pull Request; `cmd/pipelineguard` la lee de `GITHUB_BASE_REF` y la pasa como valor:
+el orquestador **no lee el entorno**. Ver "Claves nuevas y antiguas" abajo.
 
 `Run` no sabe *cómo* se obtiene la salida de gitleaks o trivy: recibe dos
 `ScannerFunc` que, al invocarse, devuelven los bytes crudos del reporte JSON o
@@ -104,6 +110,7 @@ Cuando `Run` devuelve un error, el `Result` que lo acompaña es el valor cero
 type Repo interface {
     IsShallow() (bool, error)
     CurrentLine(file, commit string, line int) (current int, ok bool, err error)
+    CommitsSince(base string) (map[string]bool, error)
 }
 ```
 
@@ -119,6 +126,26 @@ Solo se consulta si gitleaks está activo: trivy no necesita git.
   `HEAD`. Si se movió, se actualiza `Finding.Line`; si ya no está, se marca
   `Finding.LineGone`; si git no puede saberlo, el hallazgo queda como lo reportó
   gitleaks. `LineGone` **no** significa que el problema esté resuelto.
+
+## Claves nuevas y antiguas (`RunWithBase`, v1.2.0)
+
+Con `fetch-depth: 0`, gitleaks revisa todo el historial y todas las ramas. Se
+escanea una sola vez y se clasifica por commit:
+
+- Con `base != ""` y un clon completo, `repo.CommitsSince(base)` devuelve los
+  commits que `HEAD` tiene y `origin/<base>` no (`git rev-list
+  refs/remotes/origin/<base>..HEAD`; en GitHub, `HEAD` es el commit de merge del
+  PR). Un hallazgo de gitleaks con commit que **no** está en ese conjunto queda
+  `Preexisting`.
+- Los de trivy, y los que no tienen commit, nunca son `Preexisting`.
+- Si `CommitsSince` falla, no se clasifica nada (todo cuenta como nuevo) y se agrega
+  un aviso de cobertura (en el Markdown y en `Warnings`; el error de git va solo a
+  `Warnings`). En un clon superficial no se consulta nada y solo sale el aviso de
+  clon superficial. Nunca es un error de `Run`.
+- Con `fail_on: new` y sin `base`, `Warnings` lo dice.
+
+`policy.ShouldFail` usa `Preexisting` solo si `fail_on` es `new`; el score, los
+conteos y el SARIF incluyen todo.
 
 ## "Fallar ruidoso" ante errores de escaneo
 
