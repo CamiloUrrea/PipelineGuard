@@ -18,6 +18,7 @@ go build ./...
 go vet ./...
 gofmt -l .               # no debe listar nada
 go test ./... -count=1
+go test -tags integration ./cmd/pipelineguard/   # necesita gitleaks y trivy
 golangci-lint run ./...
 
 # Scripts de la Action
@@ -25,7 +26,7 @@ shellcheck action/scripts/*.sh
 bats action/scripts/*.bats
 ```
 
-Los tests nunca usan red ni GitHub real: los escáneres se sustituyen por funciones de prueba en Go, y `curl`, `gh` y `pipelineguard` por versiones falsas en `PATH` en los tests bats.
+Salvo los de integración, que ejecutan gitleaks y trivy reales (y trivy descarga su base de vulnerabilidades), los tests nunca usan red ni GitHub real: los escáneres se sustituyen por funciones de prueba en Go, y `curl`, `gh` y `pipelineguard` por versiones falsas en `PATH` en los tests bats.
 
 ## Commits convencionales
 
