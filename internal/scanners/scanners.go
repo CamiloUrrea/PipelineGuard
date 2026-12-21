@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -43,13 +44,60 @@ const scanWaitDelay = 5 * time.Second
 // leaks, so a non-zero exit with a populated report file is treated as success —
 // see isExecutionFailure.
 func RunGitleaks() ([]byte, error) {
-	return runScanner(
-		"gitleaks",
-		gitleaksBinary,
-		"https://github.com/gitleaks/gitleaks",
-		gitleaksArgs,
-		gitleaksGitFailure,
-	)
+	return runGitleaks(gitleaksArgs)
+}
+
+// RunGitleaksStaged scans the changes staged for the next commit.
+func RunGitleaksStaged() ([]byte, error) {
+	return runGitleaks(gitleaksDiffArgs("--staged"))
+}
+
+// RunGitleaksWorktree scans the changes that are not staged. git compares the
+// files with indexFile, so files marked there as "intent to add" are scanned
+// whole (see gitrepo.Repo.WorktreeIndex). It must run at the repository root.
+func RunGitleaksWorktree(indexFile string) ([]byte, error) {
+	return runGitleaks(gitleaksDiffArgs(), "GIT_INDEX_FILE="+indexFile)
+}
+
+func runGitleaks(buildArgs func(reportPath string) []string, env ...string) ([]byte, error) {
+	return runScanner(scannerRun{
+		name:        "gitleaks",
+		binary:      gitleaksBinary,
+		installURL:  "https://github.com/gitleaks/gitleaks",
+		buildArgs:   buildArgs,
+		checkStderr: gitleaksGitFailure,
+		env:         append(env, silenceCRLFWarnings()...),
+	})
+}
+
+// silenceCRLFWarnings returns the environment that turns off git's "CRLF will be
+// replaced by LF" warnings. They go to stderr, and gitleaks stops scanning as
+// soon as git writes anything there. It appends to any configuration already
+// passed through GIT_CONFIG_COUNT instead of replacing it.
+func silenceCRLFWarnings() []string {
+	n, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
+	if err != nil || n < 0 {
+		n = 0
+	}
+	return []string{
+		fmt.Sprintf("GIT_CONFIG_COUNT=%d", n+1),
+		fmt.Sprintf("GIT_CONFIG_KEY_%d=core.safecrlf", n),
+		fmt.Sprintf("GIT_CONFIG_VALUE_%d=false", n),
+	}
+}
+
+// gitleaksDiffArgs returns a builder for `gitleaks git --pre-commit`, which
+// scans `git diff` instead of the history.
+func gitleaksDiffArgs(extra ...string) func(reportPath string) []string {
+	return func(reportPath string) []string {
+		return append([]string{
+			"git", "--pre-commit",
+			"--redact",
+			"--report-format", "json",
+			"--report-path", reportPath,
+			"--no-banner",
+		}, extra...)
+	}
 }
 
 // gitleaksGitFailureMarker is the error gitleaks logs when the git process it
@@ -88,13 +136,33 @@ func gitleaksArgs(reportPath string) []string {
 // By default trivy exits 0 whether or not it finds vulnerabilities, so any
 // non-zero exit here is a real failure unless a report was still produced.
 func RunTrivy() ([]byte, error) {
-	return runScanner(
-		"trivy",
-		trivyBinary,
-		"https://github.com/aquasecurity/trivy",
-		trivyArgs,
-		nil,
-	)
+	return runTrivy(trivyArgs)
+}
+
+// RunTrivyLocal is RunTrivy for a developer's machine. trivy's telemetry and
+// version check are always off. With offline, trivy makes no network request at
+// all and uses the vulnerability database it already has; it fails if there is
+// none.
+func RunTrivyLocal(offline bool) ([]byte, error) {
+	args := trivyArgs
+	if offline {
+		args = func(reportPath string) []string {
+			return append([]string{"fs", "--skip-db-update", "--skip-java-db-update", "--offline-scan"}, trivyArgs(reportPath)[1:]...)
+		}
+	}
+	// Environment variables instead of flags: older trivy versions ignore them,
+	// while an unknown flag would make the scan fail.
+	return runTrivy(args, "TRIVY_DISABLE_TELEMETRY=true", "TRIVY_SKIP_VERSION_CHECK=true")
+}
+
+func runTrivy(buildArgs func(reportPath string) []string, env ...string) ([]byte, error) {
+	return runScanner(scannerRun{
+		name:       "trivy",
+		binary:     trivyBinary,
+		installURL: "https://github.com/aquasecurity/trivy",
+		buildArgs:  buildArgs,
+		env:        env,
+	})
 }
 
 // trivyArgs builds the trivy command-line arguments for reportPath.
@@ -108,18 +176,28 @@ func trivyArgs(reportPath string) []string {
 	}
 }
 
+// ErrNotInstalled is wrapped by the error returned when a scanner is not on PATH.
+var ErrNotInstalled = errors.New("no encontrado en PATH")
+
+// scannerRun describes one execution of a scanner.
+type scannerRun struct {
+	name, binary, installURL string
+	buildArgs                func(reportPath string) []string
+	// checkStderr, when not nil, can still reject a run that looks successful,
+	// for scanners that only log some failures.
+	checkStderr func(stderr string) error
+	// env is added to the current environment.
+	env []string
+}
+
 // runScanner is the shared body of RunGitleaks/RunTrivy: locate the binary, give
 // the scanner a temp file to write its JSON report to, run it, and use
 // isExecutionFailure to decide whether a non-zero exit was a real failure or
-// just "findings were found". checkStderr, when not nil, can still reject a run
-// that looks successful, for scanners that only log some failures.
-func runScanner(
-	name, binary, installURL string,
-	buildArgs func(reportPath string) []string,
-	checkStderr func(stderr string) error,
-) ([]byte, error) {
-	if _, err := exec.LookPath(binary); err != nil {
-		return nil, fmt.Errorf("%s no encontrado en PATH: instálalo desde %s", name, installURL)
+// just "findings were found".
+func runScanner(run scannerRun) ([]byte, error) {
+	name := run.name
+	if _, err := exec.LookPath(run.binary); err != nil {
+		return nil, fmt.Errorf("%s %w: instálalo desde %s", name, ErrNotInstalled, run.installURL)
 	}
 
 	// Reserve a temp file for the scanner to write its JSON report to. Writing
@@ -139,7 +217,8 @@ func runScanner(
 	defer cancel()
 
 	var stderr strings.Builder
-	cmd := exec.CommandContext(ctx, binary, buildArgs(reportPath)...)
+	cmd := exec.CommandContext(ctx, run.binary, run.buildArgs(reportPath)...)
+	cmd.Env = append(os.Environ(), run.env...)
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = scanWaitDelay
 	runErr := cmd.Run()
@@ -160,8 +239,8 @@ func runScanner(
 			name, runErr, strings.TrimSpace(stderr.String()))
 	}
 
-	if checkStderr != nil {
-		if err := checkStderr(stderr.String()); err != nil {
+	if run.checkStderr != nil {
+		if err := run.checkStderr(stderr.String()); err != nil {
 			return nil, fmt.Errorf("running %s failed: %w (stderr: %s)",
 				name, err, strings.TrimSpace(stderr.String()))
 		}

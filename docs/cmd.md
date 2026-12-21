@@ -1,7 +1,8 @@
 # Binario CLI (`cmd/pipelineguard`)
 
-`cmd/pipelineguard/main.go` es el ejecutable final: un **único comando** de Cobra
-(sin subcomandos) que corre todo el flujo de PipelineGuard de principio a fin.
+`cmd/pipelineguard/main.go` es el ejecutable final. El comando raíz corre todo el
+flujo de la Action de principio a fin, y es lo que describe este documento. El
+subcomando `check`, para uso local, está en `docs/check.md`.
 
 ## Flujo
 

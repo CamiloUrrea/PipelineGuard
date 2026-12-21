@@ -18,7 +18,7 @@ El valor del proyecto no está en la detección (eso ya lo hacen bien las herram
 
 ### Fuera de alcance para v1 (roadmap)
 - **Pendiente, sin versión asignada** — aplicación real de `ignore_paths` (hoy se acepta en el YAML pero no se aplica).
-- **v1.2** — modo "diff-only": mostrar solo hallazgos *nuevos* introducidos por el PR, comparando contra un baseline.
+- **v1.2** — `pipelineguard check`: revisión local antes de publicar (ver `docs/check.md`); separar las claves nuevas del PR de las antiguas, según su commit; aplicar `ignore_paths`.
 - **v1.3** — soporte para Checkov/tfsec (IaC).
 - **v1.4** — firma de binarios con cosign (Sigstore) para trazabilidad de la cadena de suministro.
 - Futuro — dashboard web con tendencia histórica del risk score por repo.
@@ -80,6 +80,7 @@ pipelineguard/
 │   ├── policy/              # decisión de enforcement (ShouldFail)
 │   ├── report/              # generación de Markdown (con truncado para el límite de GitHub) y SARIF
 │   ├── orchestrator/        # une todo: escáneres → parsers → scoring → report → policy
+│   ├── check/               # revisión local: áreas, explicación de cada problema y salida
 │   ├── gitrepo/             # consultas a git: clon superficial, línea actual de un hallazgo
 │   └── scanners/            # ejecución real de gitleaks/trivy (os/exec + timeout)
 ├── action/
@@ -191,7 +192,7 @@ severity_weights:
 |---|---|
 | v1.0 | gitleaks + trivy, modo informativo, comentario en PR + SARIF |
 | v1.1 | publicada: el binario sigue a la versión de la Action; SARIF y comentario como integraciones opcionales; reporte en el resumen del job |
-| v1.2 | modo diff-only (solo hallazgos nuevos del PR) |
+| v1.2 | `pipelineguard check` en local; claves nuevas y antiguas por separado; `ignore_paths` |
 | v1.3 | soporte IaC (Checkov/tfsec) |
 | v1.4 | firma de binarios con cosign |
 | Sin versión asignada | aplicar `ignore_paths` (pendiente) |

@@ -63,6 +63,23 @@ Con eso, sin `.pipelineguard.yml`, corre con la configuración por defecto: ambo
 
 El binario **sigue a la versión de la Action**: con `@v1` se instala el último release `1.x`, y con un tag completo como `@v1.1.0`, exactamente ese tag. Si fijas la Action a una rama o a un SHA, indica la versión del binario con el input `version:` (p. ej. `version: v1` o `version: v1.1.0`); si no, la instalación falla con un mensaje que lo pide. Con `v1.0.x` el comportamiento es el anterior: la Action instala el último `1.x` aunque la fijes a `@v1.0.0` (ver [Limitaciones conocidas](#limitaciones-conocidas)).
 
+## Revisar en tu equipo antes de publicar
+
+> Disponible a partir de `v1.2.0`, todavía sin publicar. Para probarlo ahora, compila el proyecto con `go build ./cmd/pipelineguard`.
+
+Con gitleaks y trivy instalados, ejecuta esto dentro de tu proyecto:
+
+```sh
+pipelineguard check
+```
+
+Busca claves en el historial, en los cambios sin commit y en los archivos nuevos; archivos `.env` subidos a git, y dependencias vulnerables. Para cada problema explica por qué importa y cómo arreglarlo, y también dice qué no se pudo revisar.
+
+- `--for-agent` genera instrucciones para pegar en tu agente de código, sin el valor de ninguna clave.
+- `--offline` evita que trivy descargue su base de vulnerabilidades. Tu código nunca sale de tu equipo.
+
+Más detalles en [`docs/check.md`](docs/check.md).
+
 ## Configuración (opcional)
 
 Crea un `.pipelineguard.yml` en la raíz de tu repo para ajustar el comportamiento:
@@ -103,7 +120,7 @@ Este README cubre lo esencial para usarlo. Para el diseño interno, decisiones d
 
 ## Estado del proyecto
 
-- **Versión estable publicada: `v1.1.0`.** El tag flotante `v1` apunta a ella.
+- **Versión estable publicada: `v1.1.1`.** El tag flotante `v1` apunta a ella.
 - **Validado** en ejecuciones reales de GitHub Actions (runner `ubuntu-24.04`):
   - Con `@v1`, `install.sh` resuelve `v1` a `v1.1.0`, descarga `pipelineguard_1.1.0_linux_amd64.tar.gz` y verifica su checksum.
   - Con la Action fijada a un tag completo (p. ej. `@v1.1.0-rc.1`) y sin input `version:`, se instala el binario de ese tag (`github.action_ref`).

@@ -152,3 +152,76 @@ func TestIntegration_TrivyFindsAVulnerableDependency(t *testing.T) {
 	assert.Equal(t, 0, res.code, res.stderr)
 	assert.Contains(t, res.stdout, "CVE-2021-23337")
 }
+
+// runCheckIn runs `pipelineguard check` in dir and returns its report.
+func runCheckIn(t *testing.T, dir string, opts checkOptions) (code int, report string) {
+	t.Helper()
+	t.Chdir(dir)
+	opts.configPath = defaultConfigPath
+	var stdout, stderr bytes.Buffer
+	code = runCheck(opts, &stdout, &stderr)
+	return code, stdout.String()
+}
+
+func write(t *testing.T, dir, name, content string) {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+}
+
+func TestIntegration_CheckFindsSecretsWhereverTheyAre(t *testing.T) {
+	dir, deleted := repoWithDeletedToken(t)
+	write(t, dir, ".pipelineguard.yml", "scanners: {trivy: false}\n")
+	write(t, dir, ".gitignore", ".env\n")
+	write(t, dir, "modified.py", "x = 1\n")
+	// git warns on stderr about these line endings, which used to stop gitleaks.
+	write(t, dir, "crlf.txt", "a\r\n")
+	git(t, dir, "config", "core.autocrlf", "input")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "base")
+
+	staged, modified, untracked, ignored := fakeToken(t), fakeToken(t), fakeToken(t), fakeToken(t)
+	write(t, dir, "staged.py", "token = \""+staged+"\"\n")
+	git(t, dir, "add", "staged.py")
+	write(t, dir, "crlf.txt", "a\r\nb\r\n")
+	write(t, dir, "modified.py", "token = \""+modified+"\"\n")
+	write(t, dir, "sub/untracked.py", "token = \""+untracked+"\"\n")
+	write(t, dir, ".env", "TOKEN="+ignored+"\n")
+
+	for _, forAgent := range []bool{false, true} {
+		// From a subfolder: the whole project must still be reviewed.
+		code, out := runCheckIn(t, filepath.Join(dir, "sub"), checkOptions{forAgent: forAgent})
+		assert.Equal(t, 1, code, out)
+		assert.Contains(t, out, "settings.py:1 (commit")
+		assert.Contains(t, out, "staged.py:1 (sin commit)")
+		assert.Contains(t, out, "modified.py:1 (sin commit)")
+		assert.Contains(t, out, "sub/untracked.py:1 (sin commit)")
+		assert.NotContains(t, out, ".env:1", "an ignored .env is where secrets belong")
+		for _, token := range []string{deleted, staged, modified, untracked, ignored} {
+			assert.NotContains(t, out, token)
+		}
+	}
+}
+
+func TestIntegration_CheckCleanProject(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	write(t, dir, ".gitignore", ".env\n")
+	write(t, dir, ".env", "PASSWORD=x\n")
+	commitFile(t, dir, "go.mod", "module demo\n\ngo 1.26\n")
+
+	code, out := runCheckIn(t, dir, checkOptions{})
+	assert.Equal(t, 0, code, out)
+	assert.NotContains(t, out, "NO SE PUDO REVISAR")
+}
+
+func TestIntegration_CheckOutsideARepository(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+
+	code, out := runCheckIn(t, dir, checkOptions{})
+	assert.Equal(t, 2, code)
+	assert.Contains(t, out, "git init")
+	assert.NotContains(t, out, "SIN PROBLEMAS", "nothing could be fully reviewed")
+}

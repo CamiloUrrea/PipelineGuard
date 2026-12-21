@@ -19,6 +19,9 @@ Define el struct compartido `Finding`, que es la representación normalizada de 
 | `Message`  | `string` | Descripción breve y legible del problema.                         |
 | `Commit`   | `string` | Commit que introdujo el problema. Vacío en trivy.                 |
 | `LineGone` | `bool`   | La línea ya no está en ese archivo en `HEAD`. Lo completa el orquestador, no el parser. |
+| `Fingerprint` | `string` | Identificador del hallazgo para `.gitleaksignore`. No contiene la clave. Vacío en trivy. |
+| `Package`, `InstalledVersion`, `FixedVersion` | `string` | Dependencia, versión instalada y versión que la corrige. Vacíos en gitleaks. |
+| `RequiredBy` | `[]string` | Dependencias directas del proyecto que traen `Package`, según el grafo de trivy. Vacío si es directa o no se sabe. |
 
 ## `gitleaks.go`
 
@@ -31,7 +34,7 @@ Recibe el JSON crudo que produce `gitleaks detect --report-format json`
   función devuelve un slice vacío (no `nil`) sin error.
 - Un JSON malformado devuelve un `error` (envuelto con `%w`), nunca produce panic.
 - Solo se deserializan los campos que PipelineGuard necesita
-  (`Description`, `StartLine`, `File`, `RuleID`, `Commit`); el resto del JSON se ignora.
+  (`Description`, `StartLine`, `File`, `RuleID`, `Commit`, `Fingerprint`); el resto del JSON se ignora.
 
 ### Mapeo de campos gitleaks → Finding
 
@@ -61,9 +64,9 @@ lista de `Finding` normalizados.
   (objetivo limpio): se ignora, sin error ni Findings.
 - Un JSON malformado devuelve un `error` (envuelto con `%w`), nunca produce panic.
 - Solo se deserializan los campos que PipelineGuard necesita (`Target`,
-  `Vulnerabilities[].VulnerabilityID`, `PkgName`, `InstalledVersion`, `Title`,
-  `Severity`); el resto del JSON se ignora (`SchemaVersion`, `Class`, `Type`,
-  `FixedVersion`, `References`, etc.).
+  `Vulnerabilities[].VulnerabilityID`, `PkgName`, `InstalledVersion`, `FixedVersion`,
+  `Title`, `Severity`); el resto del JSON se ignora (`SchemaVersion`, `Class`, `Type`,
+  `References`, etc.).
 
 ### Normalización de severidad
 

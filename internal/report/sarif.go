@@ -128,7 +128,7 @@ func GenerateSARIF(findings []parsers.Finding) ([]byte, error) {
 		results = append(results, sarifResult{
 			RuleID:     f.Rule,
 			Level:      sarifLevel(f.Severity),
-			Message:    sarifText{Text: messageWithCommit(f)},
+			Message:    sarifText{Text: messageWithContext(f)},
 			Properties: sarifResultProps{OriginTool: f.Tool},
 			Locations:  []sarifLocation{{PhysicalLocation: physical}},
 		})

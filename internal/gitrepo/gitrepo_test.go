@@ -117,3 +117,44 @@ func TestParseBlame_ContentCannotLookLikeAHeader(t *testing.T) {
 
 	assert.Equal(t, map[origin]int{{commit: id, line: 4}: 7}, parseBlame([]byte(out)))
 }
+
+func TestFilesAndWorktreeIndex(t *testing.T) {
+	dir := newRepo(t)
+	commitFile(t, dir, ".gitignore", "ignored.txt\n")
+	commitFile(t, dir, "tracked.txt", "one\n")
+	for name, content := range map[string]string{
+		"tracked.txt": "two\n", "new file.txt": "new\n", "ignored.txt": "secret\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
+	}
+	before := git(t, dir, "status", "--porcelain")
+	t.Chdir(dir)
+	repo := new(Repo)
+
+	tracked, untracked, err := repo.Files()
+	require.NoError(t, err)
+	assert.Equal(t, []string{".gitignore", "tracked.txt"}, tracked)
+	assert.Equal(t, []string{"new file.txt"}, untracked)
+
+	index, cleanup, err := repo.WorktreeIndex()
+	require.NoError(t, err)
+	diff, err := runGitEnv(dir, []string{"GIT_INDEX_FILE=" + index}, "diff", "-U0")
+	require.NoError(t, err)
+	assert.Contains(t, string(diff), "+two")
+	assert.Contains(t, string(diff), "+new")
+	assert.NotContains(t, string(diff), "secret")
+
+	cleanup()
+	assert.NoFileExists(t, index)
+	assert.Equal(t, before, git(t, dir, "status", "--porcelain"), "the user's index must not change")
+}
+
+func TestWorktreeIndex_RepositoryWithoutIndex(t *testing.T) {
+	dir := newRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644))
+	t.Chdir(dir)
+
+	_, cleanup, err := new(Repo).WorktreeIndex()
+	require.NoError(t, err)
+	cleanup()
+}
