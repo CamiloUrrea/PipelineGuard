@@ -1,0 +1,229 @@
+// Package check reviews a project on the developer's machine before publishing
+// it. It runs the same scanners as the GitHub Action, plus the work that is not
+// committed yet, and turns the findings into a short list of things to fix.
+//
+// Its main rule: whatever could not be reviewed is always listed. A failed step
+// never looks like a step with nothing to report.
+package check
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"pipelineguard/internal/config"
+	"pipelineguard/internal/parsers"
+	"pipelineguard/internal/scanners"
+)
+
+// Repo is what the check needs from the git repository. It is implemented by
+// gitrepo.Repo.
+type Repo interface {
+	IsShallow() (bool, error)
+	CurrentLine(file, commit string, line int) (current int, ok bool, err error)
+	Files() (tracked, untracked []string, err error)
+	WorktreeIndex() (path string, cleanup func(), err error)
+}
+
+// Scanners are the external tools, injected so the flow can be tested without
+// them. All of them return the raw JSON report.
+type Scanners struct {
+	GitleaksHistory  func() ([]byte, error)
+	GitleaksStaged   func() ([]byte, error)
+	GitleaksWorktree func(indexFile string) ([]byte, error)
+	Trivy            func() ([]byte, error)
+}
+
+// Item is one problem, already explained for someone without a security
+// background. It never contains the value of a secret.
+type Item struct {
+	Severity string
+	Title    string
+	// Where lists every place the problem was found, most useful first.
+	Where []string
+	Why   string
+	// Fix is the ordered list of steps to solve it.
+	Fix []string
+}
+
+// Gap is something that was not reviewed.
+type Gap struct {
+	What string
+	Why  string
+	// Failed is true when a step that should have run did not: the result cannot
+	// be trusted as complete. Otherwise it is a known limit of the review.
+	Failed bool
+}
+
+// Result is the outcome of a check.
+type Result struct {
+	// Blocking items reach the configured fail_threshold.
+	Blocking []Item
+	// Review items are worth a look but do not reach the threshold.
+	Review []Item
+	// Clean lists what was fully reviewed without finding anything.
+	Clean []string
+	// Gaps lists what was not reviewed.
+	Gaps []Gap
+}
+
+// Failed reports whether some step that should have run did not.
+func (r Result) Failed() bool {
+	for _, g := range r.Gaps {
+		if g.Failed {
+			return true
+		}
+	}
+	return false
+}
+
+// Names of the areas of the review, as shown to the user.
+const (
+	areaHistory = "Claves en el historial de git"
+	areaPending = "Claves en cambios sin commit y archivos nuevos"
+	areaFiles   = "Archivos .env y de claves"
+	areaDeps    = "Vulnerabilidades en dependencias"
+)
+
+const disabledReason = "está desactivado en la configuración"
+
+// Run performs the whole review. It never stops at the first failure: each area
+// is independent, and a failed one becomes a Gap.
+func Run(cfg config.Config, repo Repo, sc Scanners) Result {
+	var res Result
+	var items []Item
+
+	tracked, untracked, repoErr := repo.Files()
+
+	// area records the outcome of one area: a gap, a clean area or its items.
+	area := func(name string, found []Item, err error) {
+		switch {
+		case err != nil:
+			res.Gaps = append(res.Gaps, Gap{What: name, Why: reason(err), Failed: true})
+		case len(found) == 0:
+			res.Clean = append(res.Clean, name)
+		}
+		items = append(items, found...)
+	}
+
+	switch {
+	case repoErr != nil:
+		// Without git there is no history, no ignore rules and no pending work.
+		res.Gaps = append(res.Gaps, Gap{
+			What:   "Claves y archivos sensibles",
+			Why:    "git no pudo leer un repositorio en esta carpeta. Si el proyecto aún no usa git, ejecuta `git init` y repite la revisión. " + oneLine(repoErr.Error()),
+			Failed: true,
+		})
+	case !cfg.Scanners.Gitleaks:
+		res.Gaps = append(res.Gaps, Gap{What: areaHistory, Why: "gitleaks " + disabledReason},
+			Gap{What: areaPending, Why: "gitleaks " + disabledReason})
+		area(areaFiles, sensitiveFiles(tracked, untracked), nil)
+	default:
+		history, shallow, err := scanHistory(repo, sc)
+		if err == nil && shallow {
+			res.Gaps = append(res.Gaps, Gap{
+				What: "Parte del historial de git",
+				Why:  "el repositorio es un clon superficial. Una clave borrada en un commit anterior puede seguir expuesta. Ejecuta `git fetch --unshallow` y repite la revisión",
+			})
+			// The part that was read is not worth a "clean" line of its own.
+			items = append(items, secretItems(history)...)
+		} else {
+			area(areaHistory, secretItems(history), err)
+		}
+
+		pending, err := scanPending(repo, sc)
+		area(areaPending, secretItems(pending), err)
+		area(areaFiles, sensitiveFiles(tracked, untracked), nil)
+	}
+
+	if !cfg.Scanners.Trivy {
+		res.Gaps = append(res.Gaps, Gap{What: areaDeps, Why: "trivy " + disabledReason})
+	} else {
+		deps, err := scan(sc.Trivy, parsers.ParseTrivy)
+		var gaps []Gap
+		switch {
+		case err != nil: // the failure itself is the gap
+		case repoErr != nil:
+			gaps = []Gap{{What: "Dependencias sin versiones fijas", Why: "sin un repositorio de git no puedo comprobar si falta algún archivo que trivy necesita"}}
+		default:
+			gaps = dependencyGaps(slices.Concat(tracked, untracked))
+		}
+		// With gaps, "nothing found" is not the same as "nothing there".
+		if err != nil || len(deps) > 0 || len(gaps) == 0 {
+			area(areaDeps, dependencyItems(deps), err)
+		}
+		res.Gaps = append(res.Gaps, gaps...)
+	}
+
+	threshold := parsers.SeverityRank(cfg.FailThreshold)
+	for _, item := range items {
+		if parsers.SeverityRank(item.Severity) >= threshold {
+			res.Blocking = append(res.Blocking, item)
+		} else {
+			res.Review = append(res.Review, item)
+		}
+	}
+	sortBySeverity(res.Blocking)
+	sortBySeverity(res.Review)
+	return res
+}
+
+func scan(run func() ([]byte, error), parse func([]byte) ([]parsers.Finding, error)) ([]parsers.Finding, error) {
+	raw, err := run()
+	if err != nil {
+		return nil, err
+	}
+	return parse(raw)
+}
+
+// scanHistory looks for secrets in every commit and finds where they are now.
+func scanHistory(repo Repo, sc Scanners) (findings []parsers.Finding, shallow bool, err error) {
+	findings, err = scan(sc.GitleaksHistory, parsers.ParseGitleaks)
+	if err != nil {
+		return nil, false, err
+	}
+	shallow, err = repo.IsShallow()
+	if err != nil {
+		return nil, false, err
+	}
+	for i := range findings {
+		f := &findings[i]
+		line, ok, err := repo.CurrentLine(f.File, f.Commit, f.Line)
+		switch {
+		case err != nil: // unknown: keep what gitleaks reported
+		case ok:
+			f.Line = line
+		default:
+			f.LineGone = true
+		}
+	}
+	return findings, shallow, nil
+}
+
+// scanPending looks for secrets in staged changes, unstaged changes and
+// untracked files.
+func scanPending(repo Repo, sc Scanners) ([]parsers.Finding, error) {
+	staged, err := scan(sc.GitleaksStaged, parsers.ParseGitleaks)
+	if err != nil {
+		return nil, fmt.Errorf("cambios preparados: %w", err)
+	}
+
+	index, cleanup, err := repo.WorktreeIndex()
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	worktree, err := scan(func() ([]byte, error) { return sc.GitleaksWorktree(index) }, parsers.ParseGitleaks)
+	if err != nil {
+		return nil, fmt.Errorf("cambios sin preparar: %w", err)
+	}
+	return append(staged, worktree...), nil
+}
+
+// reason turns an error into something the user can act on.
+func reason(err error) string {
+	if errors.Is(err, scanners.ErrNotInstalled) {
+		return oneLine(err.Error())
+	}
+	return "la herramienta falló: " + oneLine(err.Error())
+}

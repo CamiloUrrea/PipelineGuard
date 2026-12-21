@@ -1,6 +1,7 @@
 // Package gitrepo answers the few questions PipelineGuard needs to ask git about
-// the repository in the current directory: whether its history is complete, and
-// whether a line reported by gitleaks at some commit still exists in HEAD.
+// the repository in the current directory: whether its history is complete, where
+// a line reported by gitleaks at some commit is now, and which files have work
+// that is not committed.
 package gitrepo
 
 import (
@@ -9,7 +10,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +52,89 @@ func (r *Repo) IsShallow() (bool, error) {
 	return strings.TrimSpace(string(out)) == "true", nil
 }
 
+// Root returns the absolute path of the repository's top directory.
+func (r *Repo) Root() (string, error) {
+	if r.root == "" {
+		out, err := runGit("", "rev-parse", "--show-toplevel")
+		if err != nil {
+			return "", fmt.Errorf("finding the repository root: %w", err)
+		}
+		r.root = strings.TrimRight(string(out), "\r\n")
+	}
+	return r.root, nil
+}
+
+// Files lists the files git tracks and the ones it neither tracks nor ignores,
+// relative to the repository root.
+func (r *Repo) Files() (tracked, untracked []string, err error) {
+	root, err := r.Root()
+	if err != nil {
+		return nil, nil, err
+	}
+	out, err := runGit(root, "ls-files", "-z")
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing tracked files: %w", err)
+	}
+	tracked = splitNUL(out)
+	out, err = runGit(root, "ls-files", "-z", "--others", "--exclude-standard")
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing untracked files: %w", err)
+	}
+	return tracked, splitNUL(out), nil
+}
+
+func splitNUL(out []byte) []string {
+	var names []string
+	for name := range strings.SplitSeq(string(out), "\x00") {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// WorktreeIndex creates a throwaway copy of the index where every untracked,
+// not ignored file is marked "intent to add". With it, `git diff` shows those
+// files whole, so a single diff covers all the work that is not staged. The
+// user's own index is never touched. Call cleanup when done.
+func (r *Repo) WorktreeIndex() (path string, cleanup func(), err error) {
+	root, err := r.Root()
+	if err != nil {
+		return "", nil, err
+	}
+	out, err := runGit(root, "rev-parse", "--git-path", "index")
+	if err != nil {
+		return "", nil, fmt.Errorf("finding the index: %w", err)
+	}
+	source := strings.TrimRight(string(out), "\r\n")
+	if !filepath.IsAbs(source) {
+		source = filepath.Join(root, source)
+	}
+
+	dir, err := os.MkdirTemp("", "pipelineguard-index-*")
+	if err != nil {
+		return "", nil, fmt.Errorf("creating a temp dir for the index: %w", err)
+	}
+	cleanup = func() { _ = os.RemoveAll(dir) }
+
+	path = filepath.Join(dir, "index")
+	content, err := os.ReadFile(source)
+	// A repository where nothing was ever added has no index yet.
+	if err == nil {
+		err = os.WriteFile(path, content, 0o600)
+	} else if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	if err == nil {
+		_, err = runGitEnv(root, []string{"GIT_INDEX_FILE=" + path}, "add", "--intent-to-add", "--", ".")
+	}
+	if err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("preparing a temporary index: %w", err)
+	}
+	return path, cleanup, nil
+}
+
 // CurrentLine finds where a line introduced by commit, at the given line of
 // file (relative to the repository root), is in HEAD.
 //
@@ -81,12 +167,8 @@ func (r *Repo) blame(file string) (*fileBlame, error) {
 }
 
 func (r *Repo) loadBlame(file string) (*fileBlame, error) {
-	if r.root == "" {
-		out, err := runGit("", "rev-parse", "--show-toplevel")
-		if err != nil {
-			return nil, fmt.Errorf("finding the repository root: %w", err)
-		}
-		r.root = strings.TrimRight(string(out), "\r\n")
+	if _, err := r.Root(); err != nil {
+		return nil, err
 	}
 
 	// ls-tree prints nothing, without failing, when the file is not in HEAD.
@@ -138,11 +220,17 @@ func isObjectID(s string) bool {
 
 // runGit runs git in dir (the current directory when empty) and returns stdout.
 func runGit(dir string, args ...string) ([]byte, error) {
+	return runGitEnv(dir, nil, args...)
+}
+
+// runGitEnv is runGit with extra environment variables.
+func runGitEnv(dir string, env []string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError

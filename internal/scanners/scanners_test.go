@@ -202,3 +202,18 @@ func TestRunGitleaks_GitFailureIsNotZeroFindings(t *testing.T) {
 	require.NoError(t, err, "ordinary logs are not a failure")
 	assert.JSONEq(t, "[]", string(out))
 }
+
+func TestGitleaksDiffArgs_AlwaysRedacts(t *testing.T) {
+	assert.Equal(t,
+		[]string{"git", "--pre-commit", "--redact", "--report-format", "json", "--report-path", "/tmp/r.json", "--no-banner", "--staged"},
+		gitleaksDiffArgs("--staged")("/tmp/r.json"))
+}
+
+func TestSilenceCRLFWarnings_KeepsExistingGitConfig(t *testing.T) {
+	t.Setenv("GIT_CONFIG_COUNT", "2")
+	assert.Equal(t,
+		[]string{"GIT_CONFIG_COUNT=3", "GIT_CONFIG_KEY_2=core.safecrlf", "GIT_CONFIG_VALUE_2=false"},
+		silenceCRLFWarnings())
+	t.Setenv("GIT_CONFIG_COUNT", "")
+	assert.Contains(t, silenceCRLFWarnings(), "GIT_CONFIG_COUNT=1")
+}

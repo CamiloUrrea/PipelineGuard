@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"pipelineguard/internal/check"
 	"pipelineguard/internal/config"
 	"pipelineguard/internal/orchestrator"
 )
@@ -202,4 +203,22 @@ func TestRunApp_WarningsGoToStderrNotStdout(t *testing.T) {
 	assert.Contains(t, errOut.String(), "pipelineguard: warning: semgrep aún no está implementado: se ignora")
 	assert.NotContains(t, out.String(), "semgrep", "warnings must not leak into the Markdown on stdout")
 	assert.Contains(t, out.String(), "Risk Score: 0")
+}
+
+func TestCheckExitCode(t *testing.T) {
+	blocking := []check.Item{{Severity: "CRITICAL"}}
+	assert.Equal(t, 0, checkExitCode(check.Result{Review: blocking, Gaps: []check.Gap{{What: "known limit"}}}))
+	assert.Equal(t, 1, checkExitCode(check.Result{Blocking: blocking}))
+	assert.Equal(t, 2, checkExitCode(check.Result{Blocking: blocking, Gaps: []check.Gap{{Failed: true}}}),
+		"an incomplete review wins over its findings")
+}
+
+func TestNewRootCmd_SubcommandsKeepTheRootContract(t *testing.T) {
+	cmd := newRootCmd()
+	found, _, err := cmd.Find([]string{"check"})
+	assert.NoError(t, err)
+	assert.Equal(t, "check", found.Name())
+
+	cmd.SetArgs([]string{"bogus"})
+	assert.Error(t, cmd.Execute(), "an unknown argument must still be a usage error")
 }

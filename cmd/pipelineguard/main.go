@@ -23,6 +23,9 @@ import (
 // (-X main.version=... in .goreleaser.yaml); "dev" for local builds.
 var version = "dev"
 
+// defaultConfigPath is where the configuration is looked for by default.
+const defaultConfigPath = ".pipelineguard.yml"
+
 // Exit codes are the binary's contract with CI:
 //
 //	0 → success, nothing exceeded the configured threshold.
@@ -116,10 +119,14 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&cfgPath, "config", ".pipelineguard.yml",
+	cmd.Flags().StringVar(&cfgPath, "config", defaultConfigPath,
 		"ruta al archivo de configuración .pipelineguard.yml")
 	cmd.Flags().StringVar(&sarifOutPath, "sarif-output", "pipelineguard-results.sarif",
 		"ruta donde se escribe el reporte SARIF")
+
+	// Without this, adding a subcommand would also add `completion`.
+	cmd.CompletionOptions.DisableDefaultCmd = true
+	cmd.AddCommand(newCheckCmd())
 
 	return cmd
 }
