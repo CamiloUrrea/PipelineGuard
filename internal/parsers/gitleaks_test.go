@@ -25,6 +25,7 @@ func TestParseGitleaks_MapsEveryField(t *testing.T) {
 			Line:     12,
 			Rule:     "generic-api-key",
 			Message:  "Generic API Key",
+			Commit:   "a1b2c3d4",
 		},
 		{
 			Tool:     "gitleaks",
@@ -33,6 +34,7 @@ func TestParseGitleaks_MapsEveryField(t *testing.T) {
 			Line:     47,
 			Rule:     "aws-access-token",
 			Message:  "AWS Access Key",
+			Commit:   "e5f6a7b8",
 		},
 		{
 			Tool:     "gitleaks",
@@ -41,6 +43,7 @@ func TestParseGitleaks_MapsEveryField(t *testing.T) {
 			Line:     3,
 			Rule:     "github-pat",
 			Message:  "GitHub Personal Access Token",
+			Commit:   "c9d0e1f2",
 		},
 	}
 

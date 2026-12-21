@@ -18,6 +18,7 @@ type gitleaksRawFinding struct {
 	StartLine   int    `json:"StartLine"`
 	File        string `json:"File"`
 	RuleID      string `json:"RuleID"`
+	Commit      string `json:"Commit"`
 }
 
 // ParseGitleaks takes the raw JSON emitted by
@@ -34,6 +35,7 @@ type gitleaksRawFinding struct {
 //	Line     = StartLine
 //	Rule     = RuleID
 //	Message  = Description
+//	Commit   = Commit
 func ParseGitleaks(raw []byte) ([]Finding, error) {
 	var rawFindings []gitleaksRawFinding
 	if err := json.Unmarshal(raw, &rawFindings); err != nil {
@@ -49,6 +51,7 @@ func ParseGitleaks(raw []byte) ([]Finding, error) {
 			Line:     rf.StartLine,
 			Rule:     rf.RuleID,
 			Message:  rf.Description,
+			Commit:   rf.Commit,
 		})
 	}
 

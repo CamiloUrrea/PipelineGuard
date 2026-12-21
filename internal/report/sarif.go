@@ -58,7 +58,7 @@ type sarifLocation struct {
 
 type sarifPhysicalLocation struct {
 	ArtifactLocation sarifArtifactLocation `json:"artifactLocation"`
-	// Region is omitted entirely when the finding's line is unknown (0):
+	// Region is omitted entirely when the finding's line is unknown (0) or gone:
 	// SARIF requires startLine >= 1.
 	Region *sarifRegion `json:"region,omitempty"`
 }
@@ -99,7 +99,9 @@ func sarifLevel(severity string) string {
 //   - rules is deduplicated by Finding.Rule; the shortDescription text comes
 //     from the Message of the first finding carrying that rule.
 //   - properties.originTool preserves which scanner produced each result.
-//   - a finding with Line == 0 ("unknown") gets no region field.
+//   - a finding with Line == 0 ("unknown") or LineGone gets no region field:
+//     GitHub would highlight an unrelated line of the current file.
+//   - a finding from the git history names its commit in the message.
 //   - with no findings the document is still valid, with "results": [] and
 //     "rules": [] (never null).
 func GenerateSARIF(findings []parsers.Finding) ([]byte, error) {
@@ -119,14 +121,14 @@ func GenerateSARIF(findings []parsers.Finding) ([]byte, error) {
 		physical := sarifPhysicalLocation{
 			ArtifactLocation: sarifArtifactLocation{URI: f.File},
 		}
-		if f.Line > 0 {
+		if f.Line > 0 && !f.LineGone {
 			physical.Region = &sarifRegion{StartLine: f.Line}
 		}
 
 		results = append(results, sarifResult{
 			RuleID:     f.Rule,
 			Level:      sarifLevel(f.Severity),
-			Message:    sarifText{Text: f.Message},
+			Message:    sarifText{Text: messageWithCommit(f)},
 			Properties: sarifResultProps{OriginTool: f.Tool},
 			Locations:  []sarifLocation{{PhysicalLocation: physical}},
 		})

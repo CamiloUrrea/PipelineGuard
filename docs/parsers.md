@@ -17,6 +17,8 @@ Define el struct compartido `Finding`, que es la representación normalizada de 
 | `Line`     | `int`    | Línea inicial (base 1). `0` significa "desconocida".              |
 | `Rule`     | `string` | Identificador de la regla de la herramienta, p. ej. `generic-api-key`. |
 | `Message`  | `string` | Descripción breve y legible del problema.                         |
+| `Commit`   | `string` | Commit que introdujo el problema. Vacío en trivy.                 |
+| `LineGone` | `bool`   | La línea ya no está en ese archivo en `HEAD`. Lo completa el orquestador, no el parser. |
 
 ## `gitleaks.go`
 
@@ -29,7 +31,7 @@ Recibe el JSON crudo que produce `gitleaks detect --report-format json`
   función devuelve un slice vacío (no `nil`) sin error.
 - Un JSON malformado devuelve un `error` (envuelto con `%w`), nunca produce panic.
 - Solo se deserializan los campos que PipelineGuard necesita
-  (`Description`, `StartLine`, `File`, `RuleID`); el resto del JSON se ignora.
+  (`Description`, `StartLine`, `File`, `RuleID`, `Commit`); el resto del JSON se ignora.
 
 ### Mapeo de campos gitleaks → Finding
 
@@ -41,6 +43,7 @@ Recibe el JSON crudo que produce `gitleaks detect --report-format json`
 | `StartLine`    | `Line`          | Línea inicial del hallazgo.                                      |
 | `RuleID`       | `Rule`          | Identificador de la regla, p. ej. `generic-api-key`.             |
 | `Description`  | `Message`       | Texto descriptivo de la regla, p. ej. `Generic API Key`.         |
+| `Commit`       | `Commit`        | Commit donde gitleaks encontró la clave.                         |
 
 ## `trivy.go`
 

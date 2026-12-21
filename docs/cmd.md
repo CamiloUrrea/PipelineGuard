@@ -44,7 +44,7 @@ distintos:
 |--------|----------------------------------------------------------------------------------------------|
 | `0`    | Ejecución exitosa. Ningún hallazgo supera el umbral configurado (o `enforce: false`).         |
 | `1`    | Ejecución exitosa, pero `policy.ShouldFail` determinó que el build debe fallar. **Es una violación de seguridad real, no un error de la herramienta.** |
-| `2`    | **Fallo de la herramienta en sí**: config inválido, error de un escáner (incluido su timeout, ver `docs/scanners.md`), error escribiendo el archivo SARIF, error escribiendo el reporte Markdown a stdout, o **uso incorrecto de la CLI** (flag desconocido, argumento posicional sobrante: Cobra devuelve el error de parseo y `main()` sale con `2`). Nunca se confunde con el caso `1`. |
+| `2`    | **Fallo de la herramienta en sí**: config inválido, git no puede leer el repositorio, error de un escáner (incluido su timeout, ver `docs/scanners.md`), error escribiendo el archivo SARIF, error escribiendo el reporte Markdown a stdout, o **uso incorrecto de la CLI** (flag desconocido, argumento posicional sobrante: Cobra devuelve el error de parseo y `main()` sale con `2`). Nunca se confunde con el caso `1`. |
 
 La distinción `1` vs `2` importa: un pipeline puede querer tratar "encontramos un
 secreto" (`1`) distinto de "PipelineGuard se rompió" (`2`) — por ejemplo, marcar
@@ -79,7 +79,8 @@ la herramienta, no un veredicto de seguridad. `--help` y `--version` salen con
   `error escribiendo SARIF`, `error escribiendo el reporte a stdout`, errores de
   parseo de flags), los avisos no fatales del orquestador
   (`result.Warnings`, uno por línea como `pipelineguard: warning: <texto>`; hoy
-  solo el de `scanners.semgrep: true`, ver `docs/orchestrator.md`) y, cuando el
+  el de `scanners.semgrep: true` y el de clon superficial, ver
+  `docs/orchestrator.md`) y, cuando el
   build falla (`exit 1`), la razón (`result.Reason`) para que quede en los logs
   de CI. Un warning **nunca** cambia el exit code.
 

@@ -29,6 +29,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # gitleaks needs the whole history to see deleted secrets
 
       - name: Set up Go
         uses: actions/setup-go@v7

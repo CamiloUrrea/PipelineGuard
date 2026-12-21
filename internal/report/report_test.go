@@ -13,7 +13,7 @@ import (
 )
 
 func TestGenerateMarkdown_NoFindings(t *testing.T) {
-	out := GenerateMarkdown(nil, 0, map[string]int{})
+	out := GenerateMarkdown(nil, 0, map[string]int{}, nil)
 
 	assert.Contains(t, out, "Risk Score: 0")
 	assert.Contains(t, out, "No se encontraron hallazgos")
@@ -34,7 +34,7 @@ func TestGenerateMarkdown_SingleFinding(t *testing.T) {
 			Message:  "Generic API Key",
 		},
 	}
-	out := GenerateMarkdown(findings, 10, map[string]int{"CRITICAL": 1})
+	out := GenerateMarkdown(findings, 10, map[string]int{"CRITICAL": 1}, nil)
 
 	assert.Contains(t, out, "Risk Score: 10")
 	// Summary table.
@@ -51,7 +51,7 @@ func TestGenerateMarkdown_MixedSeveritiesOrdering(t *testing.T) {
 		{Tool: "trivy", Severity: "CRITICAL", File: "go.sum", Line: 0, Rule: "CVE-CRIT", Message: "crit sev"},
 		{Tool: "trivy", Severity: "MEDIUM", File: "go.sum", Line: 0, Rule: "CVE-MED", Message: "med sev"},
 	}
-	out := GenerateMarkdown(findings, 13, map[string]int{"CRITICAL": 1, "MEDIUM": 1, "LOW": 1})
+	out := GenerateMarkdown(findings, 13, map[string]int{"CRITICAL": 1, "MEDIUM": 1, "LOW": 1}, nil)
 
 	crit := strings.Index(out, "CVE-CRIT")
 	med := strings.Index(out, "CVE-MED")
@@ -69,7 +69,7 @@ func TestGenerateMarkdown_SameSeveritySortedByFile(t *testing.T) {
 		{Tool: "trivy", Severity: "HIGH", File: "z.mod", Line: 0, Rule: "CVE-Z", Message: "z"},
 		{Tool: "trivy", Severity: "HIGH", File: "a.mod", Line: 0, Rule: "CVE-A", Message: "a"},
 	}
-	out := GenerateMarkdown(findings, 10, map[string]int{"HIGH": 2})
+	out := GenerateMarkdown(findings, 10, map[string]int{"HIGH": 2}, nil)
 
 	assert.Less(t, strings.Index(out, "CVE-A"), strings.Index(out, "CVE-Z"),
 		"within the same severity, rows must be sorted by file name")
@@ -79,7 +79,7 @@ func TestGenerateMarkdown_EmptyCountsNoSummaryTable(t *testing.T) {
 	findings := []parsers.Finding{
 		{Tool: "gitleaks", Severity: "CRITICAL", File: "a.py", Line: 1, Rule: "r", Message: "m"},
 	}
-	out := GenerateMarkdown(findings, 10, map[string]int{})
+	out := GenerateMarkdown(findings, 10, map[string]int{}, nil)
 
 	assert.NotContains(t, out, "| Severidad | Hallazgos |")
 	// Detail table is still present.
@@ -116,7 +116,7 @@ func TestGenerateMarkdown_PipeInFieldsIsEscaped(t *testing.T) {
 			Message:  "path A|path B",
 		},
 	}
-	out := GenerateMarkdown(findings, 5, map[string]int{"HIGH": 1})
+	out := GenerateMarkdown(findings, 5, map[string]int{"HIGH": 1}, nil)
 
 	assert.Contains(t, out, `path A\|path B`)
 	assert.Contains(t, out, `dir\|with\|pipes/go.sum:0`)
@@ -166,14 +166,14 @@ func manyFindings(n int, message string) []parsers.Finding {
 }
 
 func TestGenerateMarkdown_NoFindingsNoTruncationNotice(t *testing.T) {
-	out := GenerateMarkdown(nil, 0, map[string]int{})
+	out := GenerateMarkdown(nil, 0, map[string]int{}, nil)
 
 	assert.Empty(t, detailRows(out))
 	assert.NotContains(t, out, "se omitieron")
 }
 
 func TestGenerateMarkdown_ExactlyMaxDetailRowsNotTruncated(t *testing.T) {
-	out := GenerateMarkdown(manyFindings(maxDetailRows, "m"), 0, map[string]int{"CRITICAL": maxDetailRows})
+	out := GenerateMarkdown(manyFindings(maxDetailRows, "m"), 0, map[string]int{"CRITICAL": maxDetailRows}, nil)
 
 	assert.Len(t, detailRows(out), maxDetailRows)
 	assert.NotContains(t, out, "se omitieron")
@@ -185,7 +185,7 @@ func TestGenerateMarkdown_OverMaxDetailRowsOmitsLeastSevere(t *testing.T) {
 	findings := append([]parsers.Finding{
 		{Tool: "trivy", Severity: "LOW", File: "a.mod", Line: 0, Rule: "CVE-LOW", Message: "low"},
 	}, manyFindings(maxDetailRows, "m")...)
-	out := GenerateMarkdown(findings, 0, map[string]int{"CRITICAL": maxDetailRows, "LOW": 1})
+	out := GenerateMarkdown(findings, 0, map[string]int{"CRITICAL": maxDetailRows, "LOW": 1}, nil)
 
 	rows := detailRows(out)
 	assert.Len(t, rows, maxDetailRows)
@@ -208,7 +208,7 @@ func TestGenerateMarkdown_HugeMessagesTriggerSafetyNet(t *testing.T) {
 	// maxMarkdownChars, so the safety net has to drop rows.
 	findings := append(manyFindings(9, strings.Repeat("x", 10000)),
 		parsers.Finding{Tool: "trivy", Severity: "HIGH", File: "go.sum", Line: 0, Rule: "CVE-HIGH", Message: strings.Repeat("y", 10000)})
-	out := GenerateMarkdown(findings, 0, map[string]int{"CRITICAL": 9, "HIGH": 1})
+	out := GenerateMarkdown(findings, 0, map[string]int{"CRITICAL": 9, "HIGH": 1}, nil)
 
 	assert.LessOrEqual(t, utf8.RuneCountInString(out), maxMarkdownChars)
 	rows := detailRows(out)
@@ -222,10 +222,35 @@ func TestGenerateMarkdown_HugeMessagesTriggerSafetyNet(t *testing.T) {
 func TestGenerateMarkdown_LimitCountsCharactersNotBytes(t *testing.T) {
 	// 5 × 10,000 "é" = ~50,000 characters but ~100,000 bytes: it fits in
 	// characters, so nothing may be dropped.
-	out := GenerateMarkdown(manyFindings(5, strings.Repeat("é", 10000)), 0, map[string]int{"CRITICAL": 5})
+	out := GenerateMarkdown(manyFindings(5, strings.Repeat("é", 10000)), 0, map[string]int{"CRITICAL": 5}, nil)
 
 	assert.Greater(t, len(out), maxMarkdownChars, "test premise: the report is over the limit in bytes")
 	assert.LessOrEqual(t, utf8.RuneCountInString(out), maxMarkdownChars)
 	assert.Len(t, detailRows(out), 5)
 	assert.NotContains(t, out, "se omitieron")
+}
+
+func TestGenerateMarkdown_CoverageNotice(t *testing.T) {
+	md := GenerateMarkdown(nil, 0, nil, []string{"falta historial"})
+	assert.Contains(t, md, "> ⚠️ **Revisión incompleta:** falta historial\n")
+	assert.Contains(t, md, "No se encontraron hallazgos en lo que se pudo revisar.")
+	assert.NotContains(t, md, "✅", "an incomplete review must not look like a clean one")
+
+	f := []parsers.Finding{{Tool: "gitleaks", Severity: "CRITICAL", File: "a.py", Line: 1, Rule: "r", Message: "m"}}
+	md = GenerateMarkdown(f, 10, map[string]int{"CRITICAL": 1}, []string{"falta historial"})
+	assert.Less(t, strings.Index(md, "Revisión incompleta"), strings.Index(md, "a.py:1"))
+}
+
+func TestMessageWithCommit(t *testing.T) {
+	f := parsers.Finding{Message: "m"}
+	assert.Equal(t, "m", messageWithCommit(f))
+
+	f.Commit = "0123456789abcdef0123456789abcdef01234567"
+	assert.Equal(t, "m (commit 0123456789)", messageWithCommit(f))
+
+	f.LineGone = true
+	assert.Contains(t, messageWithCommit(f), "commit 0123456789; esa línea ya no está en el archivo actual, pero sigue en el historial")
+
+	f.Commit = "abc"
+	assert.NotPanics(t, func() { messageWithCommit(f) })
 }

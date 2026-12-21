@@ -36,12 +36,19 @@ y eso rompería el parseo JSON.
 
 | Escáner  | Comando                                                              |
 |----------|--------------------------------------------------------------------|
-| gitleaks | `gitleaks detect --report-format json --report-path <tmp> --no-banner` |
+| gitleaks | `gitleaks detect --redact --report-format json --report-path <tmp> --no-banner` |
 | trivy    | `trivy fs --scanners vuln --format json --output <tmp> .`           |
 
 (Coinciden con lo documentado en `docs/parsers.md`.) Los argumentos los arman
 las funciones puras `gitleaksArgs(reportPath)` / `trivyArgs(reportPath)`, que
 los tests comprueban literalmente.
+
+### gitleaks: `--redact`
+
+Sin este flag, el reporte temporal contiene la clave completa (`Secret` y
+`Match`) mientras dura el escaneo. PipelineGuard no usa ese valor, así que se
+pide a gitleaks que lo reemplace por `REDACTED`. No afecta a los hallazgos ni a
+`.gitleaksignore`, que se basa en commit, archivo, regla y línea.
 
 ### trivy: solo vulnerabilidades (`--scanners vuln`)
 
@@ -105,13 +112,22 @@ fácil:
 | **gitleaks** | `0` | `1` (código de "leaks encontrados"; configurable con `--exit-code`) | `1` también → **ambiguo solo por el código** |
 | **trivy** | `0` | `0` por defecto (necesita `--exit-code 1` para cambiarlo; no lo pasamos) | `> 0` |
 
-> ⚠️ **Verificación en esta máquina:** ni `gitleaks` ni `trivy` están instalados
-> aquí (`exec.LookPath` falla para ambos), así que **no pude confirmar los
-> códigos de salida ejecutándolos**. La tabla de arriba viene de la
-> documentación oficial de cada herramienta (gitleaks: flag `--exit-code`, default
-> `1` para leaks; trivy: sección "Exit Codes", default `0` salvo `--exit-code`).
-> `isExecutionFailure` está diseñada precisamente para **no depender** de que ese
-> detalle sea exacto: se apoya en si el reporte se generó o no.
+> Los casos "sin hallazgos" y "con hallazgos" de gitleaks 8.30.1, y "con
+> hallazgos" de trivy 0.72.0, están comprobados con los binarios reales. El resto
+> viene de su documentación.
+
+### Cuando gitleaks sale con `0` pero git falló
+
+Comprobado con gitleaks 8.30.1: si el proceso de git del que lee falla (fuera de
+un repositorio, o "dubious ownership" en un contenedor), gitleaks solo lo
+**registra** en stderr, escribe `[]` y sale con `0`. Hasta v1.1.0 eso llegaba al
+usuario como "✅ No se encontraron hallazgos".
+
+`gitleaksGitFailure(stderr)` busca el error `stderr is not empty` que gitleaks
+registra en ese caso y lo convierte en fallo real (exit `2`), con el mensaje de
+git incluido. Como ese texto podría cambiar en otra versión, el orquestador hace
+además una comprobación independiente con git (`Repo.IsShallow`, ver
+`docs/orchestrator.md`), que también falla si git no puede leer el repositorio.
 
 ### Regla de decisión
 
@@ -156,24 +172,26 @@ Devuelve `false` (éxito) cuando:
   vuelve mucho antes de los 30s. Es el patrón de "helper process" de Go: no
   depende de `sleep` ni de un shell, así que corre igual en el runner Linux de
   CI y en Windows.
+- Git falla pero gitleaks sale con `0` y reporte `[]` → error
+  (`TestRunGitleaks_GitFailureIsNotZeroFindings`).
 - Argumentos exactos de cada escáner (`TestGitleaksArgs`,
   `TestTrivyArgs_VulnScannerOnly`, este último fija `--scanners vuln`).
 - Chequeo en tiempo de compilación de que `RunGitleaks` y `RunTrivy` satisfacen
   `orchestrator.ScannerFunc`.
 
-**NO cubierto por los tests automáticos** (y así está anotado en el código):
-
-- El **"camino feliz"**: un binario real de gitleaks/trivy ejecutándose y
-  generando un reporte JSON válido. Requiere los binarios instalados, **no**
-  corre en CI y se verificó **a mano**: la validación end-to-end de la Action
-  real contra un PR en `pipelineguard-demo-vulnerable-app` (ver
-  `ARCHITECTURE.md`, "Estrategia de testing"). Automatizar ese test de
-  integración sigue pendiente.
-- El comportamiento exacto de los códigos de salida de cada herramienta con
-  hallazgos reales (no verificable sin los binarios; ver aviso de arriba).
+**Cubierto por los tests de integración**
+(`cmd/pipelineguard/integration_test.go`, build tag `integration`, job propio en
+CI): el flujo completo con gitleaks y trivy reales sobre repositorios
+temporales. Casos: clave borrada con historial completo y con clon superficial,
+clave vigente que cambió de línea, directorio que no es un repositorio y
+dependencia vulnerable. También comprueban que el valor de la clave no aparece en
+ninguna salida.
 
 ## Cómo correr los tests
 
 ```sh
 go test ./internal/scanners/...
+
+# Con gitleaks y trivy instalados (trivy descarga su base de vulnerabilidades):
+go test -tags integration ./cmd/pipelineguard/
 ```

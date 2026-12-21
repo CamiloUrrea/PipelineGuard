@@ -59,6 +59,14 @@ Cuatro jobs **independientes**, corren en paralelo (ninguno depende de otro vía
    `exit 1` — **falla el job**, no es solo un reporte informativo.
 6. `go test ./... -v -count=1`.
 
+### Job `integration`
+
+Instala gitleaks `v8.30.1` y trivy `v0.72.0` (las versiones del README) y corre
+`go test -tags integration ./cmd/pipelineguard/`: el flujo completo con los
+escáneres reales sobre repositorios temporales, con tokens falsos generados en
+cada corrida. Es lo que faltaba para detectar el bug del clon superficial y el de
+los errores de git que aparecían como "0 hallazgos" (ver `docs/scanners.md`).
+
 ### Job `lint`
 
 1. `actions/checkout@v7`.
@@ -125,7 +133,8 @@ agrega `pull-requests: write` (comentario del PR) y `security-events: write`
 
 **Steps:**
 
-1. `actions/checkout@v7`.
+1. `actions/checkout@v7` con `fetch-depth: 0`: gitleaks necesita el historial
+   completo para ver claves borradas en commits anteriores.
 2. `actions/setup-go@v7` con `go-version-file: go.mod` (lo necesita el
    `go install` de gitleaks).
 3. `go install github.com/zricethezav/gitleaks/v8@v8.30.1`.

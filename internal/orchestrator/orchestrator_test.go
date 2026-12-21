@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -46,6 +47,25 @@ func mustNotCall(t *testing.T) ScannerFunc {
 	}
 }
 
+// fakeRepo is a Repo with fixed answers. Lines maps "file@commit:line" to the
+// current line; a missing key means the line is gone.
+type fakeRepo struct {
+	shallow    bool
+	shallowErr error
+	lines      map[string]int
+	lineErr    error
+}
+
+func (r fakeRepo) IsShallow() (bool, error) { return r.shallow, r.shallowErr }
+
+func (r fakeRepo) CurrentLine(file, commit string, line int) (int, bool, error) {
+	n, ok := r.lines[fmt.Sprintf("%s@%s:%d", file, commit, line)]
+	return n, ok, r.lineErr
+}
+
+// fullRepo is a repository with its whole history.
+var fullRepo = fakeRepo{}
+
 func cfgWith(gitleaks, trivy bool) config.Config {
 	c := config.DefaultConfig()
 	c.Scanners.Gitleaks = gitleaks
@@ -55,7 +75,7 @@ func cfgWith(gitleaks, trivy bool) config.Config {
 }
 
 func TestRun_BothScannersCombineFindings(t *testing.T) {
-	res, err := Run(cfgWith(true, true), bytesFunc(gitleaksJSON), bytesFunc(trivyJSON))
+	res, err := Run(cfgWith(true, true), bytesFunc(gitleaksJSON), bytesFunc(trivyJSON), fullRepo)
 	require.NoError(t, err)
 
 	require.Len(t, res.Findings, 2)
@@ -80,7 +100,7 @@ func TestRun_GitleaksDisabledNeverCallsScanner(t *testing.T) {
 		return []byte(gitleaksJSON), nil
 	}
 
-	res, err := Run(cfgWith(false, true), spyGitleaks, bytesFunc(trivyJSON))
+	res, err := Run(cfgWith(false, true), spyGitleaks, bytesFunc(trivyJSON), fullRepo)
 	require.NoError(t, err)
 
 	assert.False(t, called, "runGitleaks must not be invoked when disabled")
@@ -98,7 +118,7 @@ func TestRun_TrivyDisabledNeverCallsScanner(t *testing.T) {
 		return []byte(trivyJSON), nil
 	}
 
-	res, err := Run(cfgWith(true, false), bytesFunc(gitleaksJSON), spyTrivy)
+	res, err := Run(cfgWith(true, false), bytesFunc(gitleaksJSON), spyTrivy, fullRepo)
 	require.NoError(t, err)
 
 	assert.False(t, called, "runTrivy must not be invoked when disabled")
@@ -112,7 +132,7 @@ func TestRun_TrivyDisabledNeverCallsScanner(t *testing.T) {
 func TestRun_GitleaksScanErrorIsSurfaced(t *testing.T) {
 	sentinel := errors.New("gitleaks exited 2")
 
-	res, err := Run(cfgWith(true, true), errFunc(sentinel), mustNotCall(t))
+	res, err := Run(cfgWith(true, true), errFunc(sentinel), mustNotCall(t), fullRepo)
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, sentinel)
@@ -122,7 +142,7 @@ func TestRun_GitleaksScanErrorIsSurfaced(t *testing.T) {
 
 func TestRun_GitleaksMalformedJSONIsError(t *testing.T) {
 	assert.NotPanics(t, func() {
-		res, err := Run(cfgWith(true, false), bytesFunc("{not json"), mustNotCall(t))
+		res, err := Run(cfgWith(true, false), bytesFunc("{not json"), mustNotCall(t), fullRepo)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "gitleaks")
 		assert.Equal(t, Result{}, res)
@@ -133,7 +153,7 @@ func TestRun_TrivyScanErrorIsSurfaced(t *testing.T) {
 	sentinel := errors.New("trivy exited 1")
 
 	// gitleaks disabled so trivy is the only scanner run.
-	_, err := Run(cfgWith(false, true), mustNotCall(t), errFunc(sentinel))
+	_, err := Run(cfgWith(false, true), mustNotCall(t), errFunc(sentinel), fullRepo)
 
 	require.Error(t, err)
 	assert.ErrorIs(t, err, sentinel)
@@ -141,7 +161,7 @@ func TestRun_TrivyScanErrorIsSurfaced(t *testing.T) {
 }
 
 func TestRun_BothScannersDisabled(t *testing.T) {
-	res, err := Run(cfgWith(false, false), mustNotCall(t), mustNotCall(t))
+	res, err := Run(cfgWith(false, false), mustNotCall(t), mustNotCall(t), fullRepo)
 	require.NoError(t, err)
 
 	assert.Empty(t, res.Findings)
@@ -155,7 +175,7 @@ func TestRun_SemgrepFlagIgnored(t *testing.T) {
 	c := cfgWith(false, false)
 	c.Scanners.Semgrep = true // must be ignored, not an error
 
-	res, err := Run(c, mustNotCall(t), mustNotCall(t))
+	res, err := Run(c, mustNotCall(t), mustNotCall(t), fullRepo)
 	require.NoError(t, err)
 	assert.Empty(t, res.Findings)
 	assert.False(t, res.ShouldFail)
@@ -165,7 +185,7 @@ func TestRun_SemgrepFlagIgnored(t *testing.T) {
 }
 
 func TestRun_SemgrepFalseNoWarnings(t *testing.T) {
-	res, err := Run(cfgWith(false, false), mustNotCall(t), mustNotCall(t))
+	res, err := Run(cfgWith(false, false), mustNotCall(t), mustNotCall(t), fullRepo)
 	require.NoError(t, err)
 	assert.Empty(t, res.Warnings)
 }
@@ -175,7 +195,7 @@ func TestRun_EnforceShouldFailMatchesPolicy(t *testing.T) {
 	c.Enforce = true
 	c.FailThreshold = "HIGH"
 
-	res, err := Run(c, bytesFunc(gitleaksJSON), bytesFunc(trivyJSON))
+	res, err := Run(c, bytesFunc(gitleaksJSON), bytesFunc(trivyJSON), fullRepo)
 	require.NoError(t, err)
 
 	wantFail, wantReason := policy.ShouldFail(res.Findings, c)
@@ -190,7 +210,7 @@ func TestRun_EnforceBelowThresholdDoesNotFail(t *testing.T) {
 	c.FailThreshold = "CRITICAL"
 
 	// trivy fixture only has a HIGH finding, below the CRITICAL threshold.
-	res, err := Run(c, mustNotCall(t), bytesFunc(trivyJSON))
+	res, err := Run(c, mustNotCall(t), bytesFunc(trivyJSON), fullRepo)
 	require.NoError(t, err)
 
 	assert.False(t, res.ShouldFail)
@@ -200,4 +220,59 @@ func TestRun_EnforceBelowThresholdDoesNotFail(t *testing.T) {
 	require.Len(t, res.Findings, 1)
 	assert.Equal(t, "HIGH", res.Findings[0].Severity)
 	assert.IsType(t, parsers.Finding{}, res.Findings[0])
+}
+
+func TestRun_ShallowCloneIsReportedEverywhere(t *testing.T) {
+	c := cfgWith(true, false)
+	c.Enforce = true
+
+	res, err := Run(c, bytesFunc("[]"), mustNotCall(t), fakeRepo{shallow: true})
+	require.NoError(t, err, "a shallow clone must not break existing @v1 users")
+
+	assert.False(t, res.ShouldFail)
+	require.Len(t, res.Warnings, 1)
+	assert.Contains(t, res.Warnings[0], "fetch-depth: 0")
+	assert.Contains(t, res.Markdown, "Revisión incompleta")
+	assert.Contains(t, res.Markdown, "fetch-depth: 0")
+	assert.NotContains(t, res.Markdown, "✅")
+}
+
+func TestRun_UnreadableRepoIsAnError(t *testing.T) {
+	sentinel := errors.New("not a git repository")
+
+	res, err := Run(cfgWith(true, false), bytesFunc("[]"), mustNotCall(t), fakeRepo{shallowErr: sentinel})
+	require.ErrorIs(t, err, sentinel)
+	assert.Equal(t, Result{}, res)
+}
+
+func TestRun_RepoIsNotReadWithoutGitleaks(t *testing.T) {
+	broken := fakeRepo{shallowErr: errors.New("not a git repository")}
+
+	// trivy does not need git: it must keep working outside a repository.
+	res, err := Run(cfgWith(false, true), mustNotCall(t), bytesFunc(trivyJSON), broken)
+	require.NoError(t, err)
+	assert.Empty(t, res.Warnings)
+}
+
+func TestRun_LocatesGitleaksFindingsInHead(t *testing.T) {
+	raw := `[
+	  {"Description": "moved", "StartLine": 2, "File": "a.py", "RuleID": "r", "Commit": "c1"},
+	  {"Description": "gone", "StartLine": 5, "File": "b.py", "RuleID": "r", "Commit": "c2"}
+	]`
+	repo := fakeRepo{lines: map[string]int{"a.py@c1:2": 9}}
+
+	res, err := Run(cfgWith(true, false), bytesFunc(raw), mustNotCall(t), repo)
+	require.NoError(t, err)
+	require.Len(t, res.Findings, 2)
+	assert.Equal(t, 9, res.Findings[0].Line)
+	assert.False(t, res.Findings[0].LineGone)
+	assert.Equal(t, 5, res.Findings[1].Line)
+	assert.True(t, res.Findings[1].LineGone)
+
+	// If git cannot tell, nothing is claimed about the line.
+	repo.lineErr = errors.New("git failed")
+	res, err = Run(cfgWith(true, false), bytesFunc(raw), mustNotCall(t), repo)
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.Findings[0].Line)
+	assert.False(t, res.Findings[1].LineGone)
 }
