@@ -226,3 +226,12 @@ func TestForAgent(t *testing.T) {
 	assert.Contains(t, out, "No des por seguras")
 	assert.Contains(t, out, "Nunca muestres")
 }
+
+func TestSortBySeverity_IsStableAcrossRuns(t *testing.T) {
+	a := Item{Severity: "CRITICAL", Title: "x", Where: []string{"a:1"}}
+	b := Item{Severity: "CRITICAL", Title: "x", Where: []string{"b:1"}}
+	c := Item{Severity: "HIGH", Title: "x", Where: []string{"0:1"}}
+	items := []Item{c, b, a}
+	sortBySeverity(items)
+	assert.Equal(t, []Item{a, b, c}, items)
+}

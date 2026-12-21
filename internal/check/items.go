@@ -1,6 +1,7 @@
 package check
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"slices"
@@ -357,9 +358,16 @@ func hasLock(manifest string, locks []string, present map[string]bool) bool {
 	}
 }
 
+// sortBySeverity puts the most severe items first. Ties are sorted by place and
+// title because gitleaks reports its findings in a different order on every run.
 func sortBySeverity(items []Item) {
 	sort.SliceStable(items, func(i, j int) bool {
-		return parsers.SeverityRank(items[i].Severity) > parsers.SeverityRank(items[j].Severity)
+		a, b := items[i], items[j]
+		return cmp.Or(
+			parsers.SeverityRank(b.Severity)-parsers.SeverityRank(a.Severity),
+			slices.Compare(a.Where, b.Where),
+			strings.Compare(a.Title, b.Title),
+		) < 0
 	})
 }
 
