@@ -10,6 +10,20 @@ const maxPlaces = 3
 
 const disclaimer = "Esto no garantiza que el proyecto sea seguro: solo cubre lo que aparece arriba."
 
+// severityName is the severity in the words shown on the terminal.
+func severityName(severity string) string {
+	switch severity {
+	case "CRITICAL":
+		return "crítico"
+	case "HIGH":
+		return "alto"
+	case "MEDIUM":
+		return "medio"
+	default:
+		return "bajo"
+	}
+}
+
 // Text renders the result for a terminal.
 func Text(r Result) string {
 	var b strings.Builder
@@ -21,7 +35,7 @@ func Text(r Result) string {
 		}
 		fmt.Fprintf(&b, "\n%s (%d)\n", title, len(items))
 		for i, item := range items {
-			fmt.Fprintf(&b, "\n  %d. %s\n", i+1, item.Title)
+			fmt.Fprintf(&b, "\n  %d. %s [%s]\n", i+1, item.Title, severityName(item.Severity))
 			for _, place := range limit(item.Where, maxPlaces) {
 				fmt.Fprintf(&b, "     %s\n", place)
 			}

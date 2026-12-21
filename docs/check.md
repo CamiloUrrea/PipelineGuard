@@ -20,7 +20,7 @@ todavía no se aplica.
 |---|---|
 | Claves en el historial | `gitleaks detect`, igual que la Action |
 | Claves sin commit | `gitleaks git --pre-commit`: cambios preparados, sin preparar y archivos nuevos |
-| Archivos `.env` y de claves | Lista de archivos de git: `.env*`, `id_rsa`, `.p12`, `.pfx`, `.jks`, `.keystore` |
+| Archivos `.env` y de claves | Lista de archivos de git: `.env*`, `.dev.vars*`, `id_rsa`, `.p12`, `.pfx`, `.jks`, `.keystore` |
 | Dependencias | `trivy fs`, y archivos de versiones que faltan (p. ej. `package.json` sin lockfile) |
 
 Un archivo ignorado por git, como un `.env` en `.gitignore`, no se revisa: es el
@@ -61,7 +61,8 @@ listan sin cambiar el código de salida. Un fallo sale con `2`.
 - `internal/check/check.go` — ejecuta las áreas y decide qué bloquea.
 - `internal/check/items.go` — convierte hallazgos en problemas explicados. Agrupa
   las claves por archivo y tipo, y las vulnerabilidades por dependencia: una sola
-  actualización las resuelve.
+  actualización las resuelve. Si la dependencia es indirecta, el arreglo señala cuál
+  de las tuyas la trae.
 - `internal/check/render.go` — salida para terminal y para agentes.
 - `cmd/pipelineguard/check.go` — flags y códigos de salida.
 

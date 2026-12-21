@@ -162,9 +162,18 @@ func dependencyItems(findings []parsers.Finding) []Item {
 
 		item.Why = fmt.Sprintf("Tiene %d vulnerabilidad(es) conocida(s): %s.", len(ids), strings.Join(limit(ids, 5), ", "))
 		if target != "" {
-			item.Fix = append(item.Fix, fmt.Sprintf("Actualiza %s a %s o una versión posterior y vuelve a probar tu proyecto.", oneLine(k.pkg), oneLine(target)))
+			// Upgrading a package the user never installed is not something they
+			// can just do: point to the dependency that brings it in.
+			if parents := group[0].RequiredBy; len(parents) > 0 {
+				names := oneLine(strings.Join(limit(parents, 3), ", "))
+				item.Fix = append(item.Fix,
+					fmt.Sprintf("No la instalaste tú: la trae %s. Actualiza eso primero y repite la revisión.", names),
+					fmt.Sprintf("Si sigue apareciendo, espera a que la actualicen o fuerza %s %s con tu gestor de paquetes (`overrides` en npm y pnpm, `resolutions` en yarn).", oneLine(k.pkg), oneLine(target)))
+			} else {
+				item.Fix = append(item.Fix, fmt.Sprintf("Actualiza %s a %s o una versión posterior y vuelve a probar tu proyecto.", oneLine(k.pkg), oneLine(target)))
+			}
 			if major(target) != major(k.version) {
-				item.Fix = append(item.Fix, "Es un cambio de versión mayor: revisa sus notas antes de actualizar, puede romper algo.")
+				item.Fix = append(item.Fix, fmt.Sprintf("Pasar de %s a %s es un cambio de versión mayor: puede romper algo.", oneLine(k.version), oneLine(target)))
 			}
 		}
 		if len(unfixed) > 0 {
@@ -285,16 +294,16 @@ func isSensitive(file string) bool {
 	if slices.Contains(keyStoreExtensions, path.Ext(name)) {
 		return name != "debug.keystore"
 	}
-	if name == ".env" {
-		return true
-	}
-	if suffix, ok := strings.CutPrefix(name, ".env."); ok {
-		for part := range strings.SplitSeq(suffix, ".") {
-			if slices.Contains(exampleMarkers, part) {
-				return false
-			}
+	// .dev.vars is Cloudflare's equivalent of .env.
+	for _, base := range []string{".env", ".dev.vars"} {
+		if name == base {
+			return true
 		}
-		return true
+		if suffix, ok := strings.CutPrefix(name, base+"."); ok {
+			return !slices.ContainsFunc(strings.Split(suffix, "."), func(part string) bool {
+				return slices.Contains(exampleMarkers, part)
+			})
+		}
 	}
 	return false
 }

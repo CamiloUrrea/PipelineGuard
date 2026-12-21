@@ -47,4 +47,8 @@ type Finding struct {
 	Package          string
 	InstalledVersion string
 	FixedVersion     string
+
+	// RequiredBy names the project's own dependencies that bring Package in.
+	// Empty when the project depends on it directly or trivy does not know.
+	RequiredBy []string
 }

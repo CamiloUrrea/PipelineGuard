@@ -184,10 +184,10 @@ func TestCompareVersions(t *testing.T) {
 }
 
 func TestIsSensitive(t *testing.T) {
-	for _, f := range []string{".env", "api/.env", ".env.local", ".env.production", "keys/id_rsa", "cert.P12", "release.keystore"} {
+	for _, f := range []string{".env", "api/.env", ".env.local", ".env.production", ".dev.vars", "workers/a/.dev.vars.production", "keys/id_rsa", "cert.P12", "release.keystore"} {
 		assert.True(t, isSensitive(f), f)
 	}
-	for _, f := range []string{".env.example", ".env.local.example", ".env.sample", "id_rsa.pub", "debug.keystore", ".envrc", "env.ts", "server.pem"} {
+	for _, f := range []string{".env.example", ".env.local.example", ".env.sample", ".dev.vars.example", "id_rsa.pub", "debug.keystore", ".envrc", "env.ts", "server.pem"} {
 		assert.False(t, isSensitive(f), f)
 	}
 }
@@ -234,4 +234,14 @@ func TestSortBySeverity_IsStableAcrossRuns(t *testing.T) {
 	items := []Item{c, b, a}
 	sortBySeverity(items)
 	assert.Equal(t, []Item{a, b, c}, items)
+}
+
+func TestDependencyItems_IndirectPointsToWhoBringsItIn(t *testing.T) {
+	items := dependencyItems([]parsers.Finding{{Package: "css-what", InstalledVersion: "7.0.0", FixedVersion: "8.1.0",
+		Rule: "CVE-1", Severity: "MEDIUM", RequiredBy: []string{"astro"}}})
+	require.Len(t, items, 1)
+	assert.Contains(t, items[0].Fix[0], "la trae astro")
+	assert.Contains(t, items[0].Fix[1], "fuerza css-what 8.1.0")
+	assert.Contains(t, items[0].Fix[2], "versión mayor")
+	assert.Contains(t, Text(Result{Review: items}), "[medio]")
 }

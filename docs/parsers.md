@@ -21,6 +21,7 @@ Define el struct compartido `Finding`, que es la representación normalizada de 
 | `LineGone` | `bool`   | La línea ya no está en ese archivo en `HEAD`. Lo completa el orquestador, no el parser. |
 | `Fingerprint` | `string` | Identificador del hallazgo para `.gitleaksignore`. No contiene la clave. Vacío en trivy. |
 | `Package`, `InstalledVersion`, `FixedVersion` | `string` | Dependencia, versión instalada y versión que la corrige. Vacíos en gitleaks. |
+| `RequiredBy` | `[]string` | Dependencias directas del proyecto que traen `Package`, según el grafo de trivy. Vacío si es directa o no se sabe. |
 
 ## `gitleaks.go`
 
