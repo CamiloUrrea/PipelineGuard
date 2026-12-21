@@ -27,4 +27,13 @@ type Finding struct {
 
 	// Message is a short human-readable description of the issue.
 	Message string
+
+	// Commit is the full id of the commit that introduced the issue. Empty when
+	// the scanner does not work on git history (trivy).
+	Commit string
+
+	// LineGone is true when the line reported at Commit is not in that file at
+	// HEAD anymore, so Line only makes sense at Commit. It does NOT mean the
+	// issue is solved: a leaked secret stays in the history.
+	LineGone bool
 }

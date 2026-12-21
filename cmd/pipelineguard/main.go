@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"pipelineguard/internal/config"
+	"pipelineguard/internal/gitrepo"
 	"pipelineguard/internal/orchestrator"
 	"pipelineguard/internal/scanners"
 )
@@ -90,9 +91,9 @@ func runApp(
 	return exitCode(nil, result.ShouldFail)
 }
 
-// realOrchestrator wraps orchestrator.Run with the real scanner functions.
+// realOrchestrator wraps orchestrator.Run with the real scanners and repository.
 func realOrchestrator(cfg config.Config) (orchestrator.Result, error) {
-	return orchestrator.Run(cfg, scanners.RunGitleaks, scanners.RunTrivy)
+	return orchestrator.Run(cfg, scanners.RunGitleaks, scanners.RunTrivy, new(gitrepo.Repo))
 }
 
 func newRootCmd() *cobra.Command {

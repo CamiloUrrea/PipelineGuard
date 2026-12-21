@@ -9,18 +9,22 @@ No hace ninguna llamada a la API de GitHub — solo devuelve el string.
 
 ## `report.go`
 
-### `GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity map[string]int) string`
+### `GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity map[string]int, coverageNotices []string) string`
 
 Estructura del Markdown generado:
 
 1. **Título + risk score**, siempre presente:
    `## 🛡️ PipelineGuard — Risk Score: <score>`
+   Debajo, un `> ⚠️ **Revisión incompleta:** …` por cada elemento de
+   `coverageNotices`, para que lo que no se pudo revisar se vea antes que el
+   resultado.
 2. **Tabla resumen de conteo por severidad**: solo si `countsBySeverity` no está
    vacío. Se listan únicamente las severidades presentes en el mapa, en el orden
    fijo `CRITICAL, HIGH, MEDIUM, LOW, INFO`. Si el mapa está vacío, la tabla se
    omite por completo.
 3. **Si `findings` está vacío**: la línea `✅ No se encontraron hallazgos.`
-   (no se genera ninguna tabla de detalle vacía).
+   (no se genera ninguna tabla de detalle vacía). Si hay avisos de cobertura, el
+   texto es `No se encontraron hallazgos en lo que se pudo revisar.`, sin "✅".
 4. **Si hay `findings`**: una tabla de detalle con columnas
    `Severidad | Herramienta | Archivo:Línea | Regla | Mensaje`, ordenada por
    severidad (mismo orden fijo, `CRITICAL` primero) y, dentro de una misma
@@ -47,7 +51,7 @@ después de todas las conocidas.
 | `Herramienta`   | `Finding.Tool`                |
 | `Archivo:Línea` | `Finding.File` + `":"` + `Finding.Line` |
 | `Regla`         | `Finding.Rule`                |
-| `Mensaje`       | `Finding.Message`             |
+| `Mensaje`       | `Finding.Message`, más el commit (10 caracteres) si el hallazgo viene del historial y un aviso si esa línea ya no está en el archivo actual |
 
 ### Escape de `|` en las celdas
 

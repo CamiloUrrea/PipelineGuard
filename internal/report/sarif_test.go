@@ -187,3 +187,14 @@ func TestGenerateSARIF_OriginToolPropagated(t *testing.T) {
 	assert.Equal(t, "gitleaks", byRule["generic-api-key"])
 	assert.Equal(t, "trivy", byRule["CVE-1"])
 }
+
+func TestGenerateSARIF_LineGoneHasNoRegionButNamesTheCommit(t *testing.T) {
+	doc := mustParseSARIF(t, []parsers.Finding{
+		{Tool: "gitleaks", Severity: "CRITICAL", File: "a.py", Line: 3, Rule: "r", Message: "m",
+			Commit: "0123456789abcdef0123456789abcdef01234567", LineGone: true},
+	})
+
+	res := doc.Runs[0].Results[0]
+	assert.Nil(t, res.Locations[0].PhysicalLocation.Region, "GitHub would highlight an unrelated line")
+	assert.Contains(t, res.Message.Text, "0123456789")
+}

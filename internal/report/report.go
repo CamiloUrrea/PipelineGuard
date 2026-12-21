@@ -45,22 +45,45 @@ func escapeTableCell(s string) string {
 	return strings.ReplaceAll(s, "|", `\|`)
 }
 
+// shortCommitLen is how many characters of a commit id are shown to the user.
+const shortCommitLen = 10
+
+// messageWithCommit returns the finding's message plus, when it comes from the
+// git history, the commit and whether the reported line is still in the file.
+func messageWithCommit(f parsers.Finding) string {
+	if f.Commit == "" {
+		return f.Message
+	}
+	commit := f.Commit[:min(len(f.Commit), shortCommitLen)]
+	if f.LineGone {
+		return fmt.Sprintf("%s (commit %s; esa línea ya no está en el archivo actual, pero sigue en el historial)", f.Message, commit)
+	}
+	return fmt.Sprintf("%s (commit %s)", f.Message, commit)
+}
+
 // GenerateMarkdown builds the PR-comment Markdown report.
 //
 //   - Always: a title line with the total risk score.
 //   - If countsBySeverity is non-empty: a summary table of counts, in
 //     severityDisplayOrder, listing only the severities present.
-//   - If findings is empty: a short "no findings" line (no empty table).
+//   - Each coverage notice, right below the title: something that could not be
+//     reviewed must be seen before the results.
+//   - If findings is empty: a short "no findings" line (no empty table), which
+//     claims nothing beyond what was reviewed when there are coverage notices.
 //   - Otherwise: a detail table sorted by severity (severityDisplayOrder) and,
 //     within a severity, by file name. Every text cell goes through
 //     escapeTableCell so a "|" inside a finding cannot break the table.
 //   - The detail table lists at most maxDetailRows rows and the whole report
 //     stays within maxMarkdownChars; when rows are omitted, a notice says how
 //     many and points to the Security tab / SARIF for the full list.
-func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity map[string]int) string {
+func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity map[string]int, coverageNotices []string) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "## 🛡️ PipelineGuard — Risk Score: %d\n", score)
+
+	for _, notice := range coverageNotices {
+		fmt.Fprintf(&b, "\n> ⚠️ **Revisión incompleta:** %s\n", notice)
+	}
 
 	if len(countsBySeverity) > 0 {
 		b.WriteString("\n| Severidad | Hallazgos |\n")
@@ -73,6 +96,10 @@ func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity ma
 	}
 
 	if len(findings) == 0 {
+		if len(coverageNotices) > 0 {
+			b.WriteString("\nNo se encontraron hallazgos en lo que se pudo revisar.\n")
+			return b.String()
+		}
 		b.WriteString("\n✅ No se encontraron hallazgos.\n")
 		return b.String()
 	}
@@ -91,7 +118,7 @@ func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity ma
 	for i, f := range sorted {
 		rows[i] = fmt.Sprintf("| %s | %s | %s:%d | %s | %s |\n",
 			escapeTableCell(f.Severity), escapeTableCell(f.Tool), escapeTableCell(f.File),
-			f.Line, escapeTableCell(f.Rule), escapeTableCell(f.Message))
+			f.Line, escapeTableCell(f.Rule), escapeTableCell(messageWithCommit(f)))
 	}
 
 	const tableHeader = "\n| Severidad | Herramienta | Archivo:Línea | Regla | Mensaje |\n|---|---|---|---|---|\n"

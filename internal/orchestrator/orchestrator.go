@@ -24,7 +24,22 @@ import (
 type ScannerFunc func() ([]byte, error)
 
 // semgrepNotImplementedWarning is reported when cfg.Scanners.Semgrep is true.
-const semgrepNotImplementedWarning = "scanners.semgrep está en true, pero semgrep aún no está implementado (roadmap v1.1): se ignora"
+const semgrepNotImplementedWarning = "scanners.semgrep está en true, pero semgrep no está implementado ni está en el roadmap: se ignora"
+
+// shallowCloneNotice is reported when gitleaks ran on a shallow clone.
+const shallowCloneNotice = "el repositorio es un clon superficial, así que gitleaks no revisó todo el historial. " +
+	"Una clave borrada en un commit anterior puede seguir expuesta. " +
+	"En GitHub Actions, agrega `fetch-depth: 0` a `actions/checkout`; en local, ejecuta `git fetch --unshallow`."
+
+// Repo is what Run needs to know about the scanned git repository. It is
+// implemented by gitrepo.Repo.
+type Repo interface {
+	// IsShallow reports whether part of the history is missing.
+	IsShallow() (bool, error)
+	// CurrentLine finds where the line introduced by commit is now; ok is false
+	// when it is not in that file anymore.
+	CurrentLine(file, commit string, line int) (current int, ok bool, err error)
+}
 
 // Result is everything a PipelineGuard run produces.
 type Result struct {
@@ -38,6 +53,7 @@ type Result struct {
 	// Warnings are non-fatal notices for the user (e.g. a config option that is
 	// accepted but not implemented). They never change the outcome; the caller
 	// decides where to print them (cmd/pipelineguard sends them to stderr).
+	// Notices about something that could not be reviewed are in Markdown too.
 	Warnings []string
 }
 
@@ -48,11 +64,16 @@ type Result struct {
 // error, or its output fails to parse, Run returns that error wrapped with
 // context — it never swallows a scan failure as an empty result.
 //
-// cfg.Scanners.Semgrep is not implemented yet: setting it to true changes
+// repo is only asked about when gitleaks is enabled, since it is the only scanner
+// that reads the history. A shallow clone is a warning, not an error; failing to
+// read the repository at all is an error.
+//
+// cfg.Scanners.Semgrep is not implemented: setting it to true changes
 // nothing in the result, but adds a notice to Result.Warnings.
-func Run(cfg config.Config, runGitleaks, runTrivy ScannerFunc) (Result, error) {
+func Run(cfg config.Config, runGitleaks, runTrivy ScannerFunc, repo Repo) (Result, error) {
 	var findings []parsers.Finding
 	var warnings []string
+	var coverageNotices []string
 
 	if cfg.Scanners.Semgrep {
 		warnings = append(warnings, semgrepNotImplementedWarning)
@@ -67,6 +88,14 @@ func Run(cfg config.Config, runGitleaks, runTrivy ScannerFunc) (Result, error) {
 		if err != nil {
 			return Result{}, fmt.Errorf("parsing gitleaks output: %w", err)
 		}
+		shallow, err := repo.IsShallow()
+		if err != nil {
+			return Result{}, fmt.Errorf("checking the git history: %w", err)
+		}
+		if shallow {
+			coverageNotices = append(coverageNotices, shallowCloneNotice)
+		}
+		locateInHead(parsed, repo)
 		findings = append(findings, parsed...)
 	}
 
@@ -82,9 +111,11 @@ func Run(cfg config.Config, runGitleaks, runTrivy ScannerFunc) (Result, error) {
 		findings = append(findings, parsed...)
 	}
 
+	warnings = append(warnings, coverageNotices...)
+
 	score := scoring.ComputeScore(findings, cfg.SeverityWeights)
 	counts := scoring.CountBySeverity(findings)
-	markdown := report.GenerateMarkdown(findings, score, counts)
+	markdown := report.GenerateMarkdown(findings, score, counts, coverageNotices)
 
 	sarifBytes, err := report.GenerateSARIF(findings)
 	if err != nil {
@@ -103,4 +134,25 @@ func Run(cfg config.Config, runGitleaks, runTrivy ScannerFunc) (Result, error) {
 		Reason:     reason,
 		Warnings:   warnings,
 	}, nil
+}
+
+// locateInHead updates, in place, findings that gitleaks located in some past
+// commit so they point to where that line is at HEAD, or marks them LineGone.
+// When git cannot tell, the finding keeps the location gitleaks reported.
+func locateInHead(findings []parsers.Finding, repo Repo) {
+	for i := range findings {
+		f := &findings[i]
+		if f.Commit == "" {
+			continue
+		}
+		line, ok, err := repo.CurrentLine(f.File, f.Commit, f.Line)
+		switch {
+		case err != nil:
+			continue
+		case ok:
+			f.Line = line
+		default:
+			f.LineGone = true
+		}
+	}
 }

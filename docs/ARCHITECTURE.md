@@ -80,6 +80,7 @@ pipelineguard/
 │   ├── policy/              # decisión de enforcement (ShouldFail)
 │   ├── report/              # generación de Markdown (con truncado para el límite de GitHub) y SARIF
 │   ├── orchestrator/        # une todo: escáneres → parsers → scoring → report → policy
+│   ├── gitrepo/             # consultas a git: clon superficial, línea actual de un hallazgo
 │   └── scanners/            # ejecución real de gitleaks/trivy (os/exec + timeout)
 ├── action/
 │   ├── action.yml           # composite action (7 steps)
@@ -119,6 +120,8 @@ type Finding struct {
     Line     int
     Rule     string
     Message  string
+    Commit   string // commit que introdujo el hallazgo (solo gitleaks)
+    LineGone bool   // esa línea ya no está en el archivo en HEAD
 }
 ```
 
@@ -168,9 +171,10 @@ severity_weights:
 
 ## 10. Estrategia de testing
 
-- **Unitarios (Go)**: todos los paquetes de `internal/` y `cmd/`, con `testing` + `testify`. Los parsers usan fixtures JSON con la forma real de las salidas de gitleaks/trivy, con valores ficticios. Nunca se ejecutan los binarios reales: `internal/scanners` solo prueba "binario ausente", la regla de `isExecutionFailure` y el timeout (con el propio ejecutable de test como escáner falso).
+- **Unitarios (Go)**: todos los paquetes de `internal/` y `cmd/`, con `testing` + `testify`. Los parsers usan fixtures JSON con la forma real de las salidas de gitleaks/trivy, con valores ficticios. No ejecutan los escáneres reales: `internal/scanners` solo prueba "binario ausente", la regla de `isExecutionFailure` y el timeout (con el propio ejecutable de test como escáner falso).
 - **Scripts de la Action (bash)**: `shellcheck` + `bats`, con `gh`/`curl`/`pipelineguard` falsos en PATH. Nunca red ni GitHub real.
-- **Integración / end-to-end**: **no hay un test automatizado**. La validación end-to-end se hizo **a mano**, corriendo la Action real (release `v0.1.0`) contra un Pull Request real en `pipelineguard-demo-vulnerable-app`. Esa corrida encontró el bug `-f` vs `-F` de `comment.sh` (ver `docs/action-comment.md`). Con `v1.0.0` se repitió a mano en el mismo repo demo (runner `ubuntu-latest`, linux/amd64, `action@v1` sin input `version`): resolución de `v1` a `v1.0.0`, descarga con checksum verificado, gitleaks y trivy reales, subida de SARIF, comentario en el PR y fallo del gate con exit `1`. No se validaron Windows ni macOS, PRs desde forks, repos privados sin GitHub Advanced Security, ni repos con muchos hallazgos. Automatizar esa prueba sigue pendiente.
+- **Integración (Go)**: `cmd/pipelineguard/integration_test.go` (build tag `integration`, job propio en CI) corre el flujo completo con gitleaks y trivy reales sobre repositorios temporales.
+- **End-to-end de la Action**: **no hay un test automatizado**. La validación se hizo **a mano**, corriendo la Action real (release `v0.1.0`) contra un Pull Request real en `pipelineguard-demo-vulnerable-app`. Esa corrida encontró el bug `-f` vs `-F` de `comment.sh` (ver `docs/action-comment.md`). Con `v1.0.0` se repitió a mano en el mismo repo demo (runner `ubuntu-latest`, linux/amd64, `action@v1` sin input `version`): resolución de `v1` a `v1.0.0`, descarga con checksum verificado, gitleaks y trivy reales, subida de SARIF, comentario en el PR y fallo del gate con exit `1`. No se validaron Windows ni macOS, PRs desde forks, repos privados sin GitHub Advanced Security, ni repos con muchos hallazgos. Automatizar esa prueba sigue pendiente.
 - **CI del propio proyecto**: `ci.yml` corre build + `go vet` + `gofmt` + tests, `golangci-lint`, `govulncheck`, y `shellcheck` + `bats`, en cada PR y push a `main`, con `GITHUB_TOKEN` de solo lectura (ver `docs/ci-cd.md`). Aparte, `self-scan.yml` hace *dogfooding*: corre la Action del propio PR (`uses: ./action`) con el último binario publicado (`version: v1`) sobre el repo, en modo informativo; no prueba el código Go del PR.
 
 ## 11. Release y versionado

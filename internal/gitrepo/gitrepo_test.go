@@ -1,0 +1,119 @@
+package gitrepo
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// git runs a git command in dir, isolated from the developer's own config.
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	base := []string{"-c", "user.name=test", "-c", "user.email=test@example.invalid",
+		"-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", "-c", "init.defaultBranch=main"}
+	cmd := exec.Command("git", append(base, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	require.NoErrorf(t, err, "git %v: %s", args, out)
+	return strings.TrimSpace(string(out))
+}
+
+// commitFile writes content to name, commits it and returns the commit id.
+func commitFile(t *testing.T, dir, name, content string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "change "+name)
+	return git(t, dir, "rev-parse", "HEAD")
+}
+
+func newRepo(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	return dir
+}
+
+func TestIsShallow(t *testing.T) {
+	src := newRepo(t)
+	commitFile(t, src, "a.txt", "one\n")
+	commitFile(t, src, "a.txt", "two\n")
+
+	t.Run("full history", func(t *testing.T) {
+		t.Chdir(src)
+		shallow, err := new(Repo).IsShallow()
+		require.NoError(t, err)
+		assert.False(t, shallow)
+	})
+
+	t.Run("depth 1 clone", func(t *testing.T) {
+		clone := filepath.Join(t.TempDir(), "clone")
+		git(t, src, "clone", "-q", "--depth", "1", "file://"+filepath.ToSlash(src), clone)
+		t.Chdir(clone)
+		shallow, err := new(Repo).IsShallow()
+		require.NoError(t, err)
+		assert.True(t, shallow)
+	})
+
+	t.Run("not a repository", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+		t.Chdir(dir)
+		_, err := new(Repo).IsShallow()
+		assert.Error(t, err, "an unreadable repository must never look like a complete one")
+	})
+}
+
+func TestCurrentLine(t *testing.T) {
+	dir := newRepo(t)
+	first := commitFile(t, dir, "src/app.txt", "zero\nkept\nremoved\n")
+	commitFile(t, dir, "src/app.txt", "new\nzero\nkept\n")
+	commitFile(t, dir, "with space.txt", "x\n")
+	goneCommit := commitFile(t, dir, "gone.txt", "x\n")
+	git(t, dir, "mv", "gone.txt", "renamed.txt")
+	git(t, dir, "commit", "-q", "-m", "rename")
+
+	// Paths are relative to the root, whatever the current directory is.
+	t.Chdir(filepath.Join(dir, "src"))
+	repo := new(Repo)
+
+	line, ok, err := repo.CurrentLine("src/app.txt", first, 2)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, 3, line, "the line moved down by one")
+
+	_, ok, err = repo.CurrentLine("src/app.txt", first, 3)
+	require.NoError(t, err)
+	assert.False(t, ok, "the line was removed")
+
+	_, ok, err = repo.CurrentLine("gone.txt", goneCommit, 1)
+	require.NoError(t, err)
+	assert.False(t, ok, "the file is not in HEAD")
+}
+
+func TestCurrentLine_GitFailureIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	t.Chdir(dir)
+
+	repo := new(Repo)
+	for range 2 { // the second call is served from the cache
+		_, _, err := repo.CurrentLine("a.txt", strings.Repeat("a", 40), 1)
+		assert.Error(t, err)
+	}
+}
+
+func TestParseBlame_ContentCannotLookLikeAHeader(t *testing.T) {
+	id := strings.Repeat("a", 40)
+	other := strings.Repeat("b", 40)
+	out := id + " 4 7 1\nauthor t\nfilename f\n\t" + other + " 1 1 1\n"
+
+	assert.Equal(t, map[origin]int{{commit: id, line: 4}: 7}, parseBlame([]byte(out)))
+}
