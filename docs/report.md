@@ -18,6 +18,9 @@ Estructura del Markdown generado:
    Debajo, un `> ⚠️ **Revisión incompleta:** …` por cada elemento de
    `coverageNotices`, para que lo que no se pudo revisar se vea antes que el
    resultado.
+   Si `Options.IgnoredByPath > 0` (`GenerateMarkdownWith`, desde v1.2.0), después
+   de los avisos va `> ℹ️ Se ignoraron N hallazgo(s) por ignore_paths.`
+   `GenerateMarkdown` es `GenerateMarkdownWith` con `Options{}`.
 2. **Tabla resumen de conteo por severidad**: solo si `countsBySeverity` no está
    vacío. Se listan únicamente las severidades presentes en el mapa, en el orden
    fijo `CRITICAL, HIGH, MEDIUM, LOW, INFO`. Si el mapa está vacío, la tabla se
@@ -25,6 +28,9 @@ Estructura del Markdown generado:
 3. **Si `findings` está vacío**: la línea `✅ No se encontraron hallazgos.`
    (no se genera ninguna tabla de detalle vacía). Si hay avisos de cobertura, el
    texto es `No se encontraron hallazgos en lo que se pudo revisar.`, sin "✅".
+   Si `ignore_paths` ocultó hallazgos, no se afirma que no hay nada:
+   `No quedaron hallazgos fuera de ignore_paths.` (con avisos de cobertura,
+   `… en lo que se pudo revisar.`), también sin "✅".
 4. **Si hay `findings`**: una tabla de detalle con columnas
    `Severidad | Herramienta | Archivo:Línea | Regla | Mensaje`, ordenada por
    severidad (mismo orden fijo, `CRITICAL` primero) y, dentro de una misma

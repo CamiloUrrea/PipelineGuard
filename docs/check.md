@@ -11,8 +11,16 @@ pipelineguard check --offline    # sin internet
 ```
 
 Se puede ejecutar desde cualquier carpeta del repositorio. Lee el
-`.pipelineguard.yml` de la raíz (`scanners` y `fail_threshold`). `ignore_paths`
-todavía no se aplica.
+`.pipelineguard.yml` de la raíz (`scanners`, `fail_threshold` e `ignore_paths`).
+
+`ignore_paths` se aplica desde `v1.2.0` (hasta `v1.1.1` se aceptaba y no hacía
+nada, así que un archivo que ya lo tenía puede empezar a ocultar hallazgos). Se
+usa en las claves del historial y de los cambios sin commit, en los archivos
+sensibles, en las dependencias y en los avisos de dependencias sin archivo de
+versiones fijas. El resultado dice cuántos hallazgos ocultó (`Se ignoraron N
+hallazgo(s) por ignore_paths.`, tanto en el texto como en `--for-agent`), y un
+área cuyos únicos hallazgos se ignoraron no aparece como "REVISADO, SIN
+PROBLEMAS". Las reglas están en `docs/config.md`.
 
 ## Qué revisa
 

@@ -50,6 +50,7 @@ func git(t *testing.T, dir string, args ...string) {
 
 func commitFile(t *testing.T, dir, name, content string) {
 	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644))
 	git(t, dir, "add", "-A")
 	git(t, dir, "commit", "-q", "-m", "change "+name)
@@ -224,4 +225,47 @@ func TestIntegration_CheckOutsideARepository(t *testing.T) {
 	assert.Equal(t, 2, code)
 	assert.Contains(t, out, "git init")
 	assert.NotContains(t, out, "SIN PROBLEMAS", "nothing could be fully reviewed")
+}
+
+func TestIntegration_IgnorePathsHidesASecretAndSaysSo(t *testing.T) {
+	dir, token := t.TempDir(), fakeToken(t)
+	git(t, dir, "init", "-q")
+	commitFile(t, dir, "testdata/leak.py", "token = \""+token+"\"\n")
+
+	// Without the option the secret blocks, so the cases below prove the effect.
+	res := scan(t, dir, onlyGitleaks)
+	require.Equal(t, 1, res.code, res.stderr)
+	assert.Contains(t, res.stdout, "testdata/leak.py:1")
+
+	res = scan(t, dir, onlyGitleaks+"ignore_paths: [\"testdata/\"]\n")
+	assert.Equal(t, 0, res.code, res.stderr)
+	assert.Contains(t, res.stdout, "Se ignoraron 1 hallazgo(s) por ignore_paths.")
+	assert.NotContains(t, res.stdout, "✅", "everything was ignored: that is not 'no findings'")
+	assert.NotContains(t, res.stdout, "leak.py")
+	assert.NotContains(t, res.sarif, "leak.py")
+	assert.Contains(t, res.stderr, "ignore_paths")
+	assert.NotContains(t, res.stdout+res.stderr+res.sarif, token)
+
+	// The same file, through `check`.
+	write(t, dir, ".pipelineguard.yml", "scanners: {trivy: false}\nignore_paths: [\"testdata/\"]\n")
+	for _, forAgent := range []bool{false, true} {
+		code, out := runCheckIn(t, dir, checkOptions{forAgent: forAgent})
+		assert.Equal(t, 0, code, out)
+		assert.Contains(t, out, "Se ignoraron 1 hallazgo(s) por ignore_paths")
+		assert.NotContains(t, out, "leak.py")
+		assert.NotContains(t, out, "Claves en el historial de git\n", "an area that only had ignored findings is not clean")
+		assert.NotContains(t, out, token)
+	}
+}
+
+func TestIntegration_InvalidIgnorePathsIsAToolFailure(t *testing.T) {
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	commitFile(t, dir, "a.txt", "x\n")
+
+	res := scan(t, dir, onlyGitleaks+"ignore_paths: [\"!a.txt\"]\n")
+
+	assert.Equal(t, 2, res.code)
+	assert.Contains(t, res.stderr, "!a.txt")
+	assert.Empty(t, res.stdout)
 }

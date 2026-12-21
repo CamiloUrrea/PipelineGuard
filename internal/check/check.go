@@ -12,6 +12,7 @@ import (
 	"slices"
 
 	"pipelineguard/internal/config"
+	"pipelineguard/internal/ignore"
 	"pipelineguard/internal/parsers"
 	"pipelineguard/internal/scanners"
 )
@@ -65,6 +66,10 @@ type Result struct {
 	Clean []string
 	// Gaps lists what was not reviewed.
 	Gaps []Gap
+	// Ignored counts what ignore_paths hid (findings, sensitive files and
+	// dependency gaps). An area whose only findings were ignored is neither
+	// clean nor listed, so this number is the only trace of them.
+	Ignored int
 }
 
 // Failed reports whether some step that should have run did not.
@@ -89,21 +94,41 @@ const disabledReason = "está desactivado en la configuración"
 
 // Run performs the whole review. It never stops at the first failure: each area
 // is independent, and a failed one becomes a Gap.
+//
+// Whatever cfg.IgnorePaths matches is left out of every area (secrets, sensitive
+// files, dependencies and dependency gaps) and counted in Result.Ignored.
 func Run(cfg config.Config, repo Repo, sc Scanners) Result {
 	var res Result
 	var items []Item
 
+	ignored, err := ignore.New(cfg.IgnorePaths)
+	if err != nil {
+		// Config.Load rejects this, so it only happens with a hand-built Config.
+		// Never review with a half-understood ignore list.
+		res.Gaps = append(res.Gaps, Gap{What: "ignore_paths", Why: reason(err), Failed: true})
+		ignored = ignore.Matcher{}
+	}
+
 	tracked, untracked, repoErr := repo.Files()
 
 	// area records the outcome of one area: a gap, a clean area or its items.
-	area := func(name string, found []Item, err error) {
+	// hidden is how many of its findings ignore_paths removed: an area that only
+	// had those is not "clean".
+	area := func(name string, found []Item, hidden int, err error) {
+		res.Ignored += hidden
 		switch {
 		case err != nil:
 			res.Gaps = append(res.Gaps, Gap{What: name, Why: reason(err), Failed: true})
-		case len(found) == 0:
+		case len(found) == 0 && hidden == 0:
 			res.Clean = append(res.Clean, name)
 		}
 		items = append(items, found...)
+	}
+	// sensitive lists the sensitive files that ignore_paths does not hide.
+	sensitive := func() ([]Item, int) {
+		keptTracked, n1 := dropIgnoredFiles(tracked, ignored)
+		keptUntracked, n2 := dropIgnoredFiles(untracked, ignored)
+		return sensitiveFiles(keptTracked, keptUntracked), n1 + n2
 	}
 
 	switch {
@@ -117,40 +142,50 @@ func Run(cfg config.Config, repo Repo, sc Scanners) Result {
 	case !cfg.Scanners.Gitleaks:
 		res.Gaps = append(res.Gaps, Gap{What: areaHistory, Why: "gitleaks " + disabledReason},
 			Gap{What: areaPending, Why: "gitleaks " + disabledReason})
-		area(areaFiles, sensitiveFiles(tracked, untracked), nil)
+		found, hidden := sensitive()
+		area(areaFiles, found, hidden, nil)
 	default:
 		history, shallow, err := scanHistory(repo, sc)
+		history, hiddenHistory := dropIgnored(history, ignored)
 		if err == nil && shallow {
 			res.Gaps = append(res.Gaps, Gap{
 				What: "Parte del historial de git",
 				Why:  "el repositorio es un clon superficial. Una clave borrada en un commit anterior puede seguir expuesta. Ejecuta `git fetch --unshallow` y repite la revisión",
 			})
 			// The part that was read is not worth a "clean" line of its own.
+			res.Ignored += hiddenHistory
 			items = append(items, secretItems(history)...)
 		} else {
-			area(areaHistory, secretItems(history), err)
+			area(areaHistory, secretItems(history), hiddenHistory, err)
 		}
 
 		pending, err := scanPending(repo, sc)
-		area(areaPending, secretItems(pending), err)
-		area(areaFiles, sensitiveFiles(tracked, untracked), nil)
+		pending, hiddenPending := dropIgnored(pending, ignored)
+		area(areaPending, secretItems(pending), hiddenPending, err)
+		found, hidden := sensitive()
+		area(areaFiles, found, hidden, nil)
 	}
 
 	if !cfg.Scanners.Trivy {
 		res.Gaps = append(res.Gaps, Gap{What: areaDeps, Why: "trivy " + disabledReason})
 	} else {
 		deps, err := scan(sc.Trivy, parsers.ParseTrivy)
+		deps, hiddenDeps := dropIgnored(deps, ignored)
 		var gaps []Gap
 		switch {
 		case err != nil: // the failure itself is the gap
 		case repoErr != nil:
 			gaps = []Gap{{What: "Dependencias sin versiones fijas", Why: "sin un repositorio de git no puedo comprobar si falta algún archivo que trivy necesita"}}
 		default:
-			gaps = dependencyGaps(slices.Concat(tracked, untracked))
+			var hiddenGaps int
+			gaps, hiddenGaps = dependencyGapsIgnoring(slices.Concat(tracked, untracked), ignored)
+			hiddenDeps += hiddenGaps
 		}
 		// With gaps, "nothing found" is not the same as "nothing there".
 		if err != nil || len(deps) > 0 || len(gaps) == 0 {
-			area(areaDeps, dependencyItems(deps), err)
+			area(areaDeps, dependencyItems(deps), hiddenDeps, err)
+		} else {
+			res.Ignored += hiddenDeps
 		}
 		res.Gaps = append(res.Gaps, gaps...)
 	}
@@ -166,6 +201,32 @@ func Run(cfg config.Config, repo Repo, sc Scanners) Result {
 	sortBySeverity(res.Blocking)
 	sortBySeverity(res.Review)
 	return res
+}
+
+// dropIgnored returns the findings that ignored does not match, and how many it
+// removed.
+func dropIgnored(findings []parsers.Finding, ignored ignore.Matcher) ([]parsers.Finding, int) {
+	var kept []parsers.Finding
+	for _, f := range findings {
+		if !ignored.Match(f.File) {
+			kept = append(kept, f)
+		}
+	}
+	return kept, len(findings) - len(kept)
+}
+
+// dropIgnoredFiles is dropIgnored for file names. It only counts the files that
+// would have been reported, so the number means "findings hidden".
+func dropIgnoredFiles(files []string, ignored ignore.Matcher) (kept []string, hidden int) {
+	for _, f := range files {
+		switch {
+		case !ignored.Match(f):
+			kept = append(kept, f)
+		case isSensitive(f):
+			hidden++
+		}
+	}
+	return kept, hidden
 }
 
 func scan(run func() ([]byte, error), parse func([]byte) ([]parsers.Finding, error)) ([]parsers.Finding, error) {

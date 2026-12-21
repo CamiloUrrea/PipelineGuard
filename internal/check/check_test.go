@@ -245,3 +245,93 @@ func TestDependencyItems_IndirectPointsToWhoBringsItIn(t *testing.T) {
 	assert.Contains(t, items[0].Fix[2], "versión mayor")
 	assert.Contains(t, Text(Result{Review: items}), "[medio]")
 }
+
+func ignoring(patterns ...string) config.Config {
+	cfg := config.DefaultConfig()
+	cfg.IgnorePaths = patterns
+	return cfg
+}
+
+func TestRun_IgnorePathsHidesSecretsInEveryGitleaksArea(t *testing.T) {
+	sc := cleanScanners()
+	sc.GitleaksHistory = returns(`[{"RuleID": "github-pat", "File": "testdata/a.py", "StartLine": 1, "Commit": "c"},
+		{"RuleID": "github-pat", "File": "src/b.py", "StartLine": 1, "Commit": "c"}]`)
+	sc.GitleaksStaged = returns(`[{"RuleID": "github-pat", "File": "testdata/s.py", "StartLine": 1}]`)
+	sc.GitleaksWorktree = func(string) ([]byte, error) {
+		return []byte(`[{"RuleID": "github-pat", "File": "testdata/w.py", "StartLine": 1}]`), nil
+	}
+
+	res := Run(ignoring("testdata/"), goProject, sc)
+
+	require.Len(t, res.Blocking, 1)
+	assert.Equal(t, []string{"src/b.py:1 (commit c)"}, res.Blocking[0].Where)
+	assert.Equal(t, 3, res.Ignored)
+	// The pending area only had ignored findings: it is not "clean".
+	assert.NotContains(t, res.Clean, areaPending)
+	assert.NotContains(t, res.Clean, areaHistory)
+	assert.Contains(t, Text(res), "Se ignoraron 3 hallazgo(s) por ignore_paths.")
+	assert.Contains(t, ForAgent(res), "Se ignoraron 3 hallazgo(s) por ignore_paths")
+}
+
+func TestRun_IgnorePathsAreaWithOnlyIgnoredFindingsIsNotClean(t *testing.T) {
+	sc := cleanScanners()
+	sc.GitleaksHistory = returns(`[{"RuleID": "github-pat", "File": "testdata/a.py", "StartLine": 1, "Commit": "c"}]`)
+
+	res := Run(ignoring("testdata/"), goProject, sc)
+
+	assert.Empty(t, res.Blocking)
+	assert.Equal(t, 1, res.Ignored)
+	assert.Equal(t, []string{areaPending, areaFiles, areaDeps}, res.Clean)
+	assert.NotContains(t, Text(res), areaHistory)
+	assert.Contains(t, ForAgent(res), "No hay hallazgos que corregir fuera de ignore_paths.")
+	assert.NotContains(t, ForAgent(res), "\nNo hay hallazgos que corregir.\n")
+}
+
+func TestRun_IgnorePathsHidesDependenciesAndSensitiveFiles(t *testing.T) {
+	sc := cleanScanners()
+	sc.Trivy = returns(`{"Results": [{"Target": "vendor/go.mod", "Vulnerabilities": [
+		{"VulnerabilityID": "CVE-1", "PkgName": "p", "InstalledVersion": "1.0.0", "Severity": "CRITICAL"}]}]}`)
+	repo := fakeRepo{tracked: []string{"go.mod", "vendor/go.mod", "vendor/.env", "docs/readme.md"}, untracked: []string{"vendor/.env.local"}}
+
+	res := Run(ignoring("vendor/"), repo, sc)
+
+	assert.Empty(t, res.Blocking)
+	assert.Empty(t, res.Review)
+	assert.Equal(t, 3, res.Ignored, "one dependency and two sensitive files")
+	assert.NotContains(t, res.Clean, areaDeps)
+	assert.NotContains(t, res.Clean, areaFiles)
+
+	res = Run(config.DefaultConfig(), repo, sc)
+	assert.Equal(t, 0, res.Ignored)
+	assert.NotEmpty(t, res.Blocking)
+}
+
+func TestRun_IgnorePathsAppliesToDependencyGaps(t *testing.T) {
+	repo := fakeRepo{tracked: []string{"go.mod", "web/package.json", "examples/package.json"}}
+
+	res := Run(ignoring("examples/"), repo, cleanScanners())
+
+	require.Len(t, res.Gaps, 1)
+	assert.Contains(t, res.Gaps[0].What, "web/package.json")
+	assert.Equal(t, 1, res.Ignored)
+}
+
+func TestRun_IgnorePathsOnlyManifestsIgnoredIsNotAGapOrAClean(t *testing.T) {
+	repo := fakeRepo{tracked: []string{"examples/package.json"}}
+
+	res := Run(ignoring("examples/"), repo, cleanScanners())
+
+	assert.Empty(t, res.Gaps)
+	assert.Equal(t, 1, res.Ignored)
+	assert.NotContains(t, res.Clean, areaDeps)
+}
+
+func TestRun_NothingIgnoredLeavesTheTextUnchanged(t *testing.T) {
+	assert.NotContains(t, Text(Run(ignoring("nowhere/"), goProject, cleanScanners())), "ignore_paths")
+	assert.NotContains(t, ForAgent(Run(ignoring("nowhere/"), goProject, cleanScanners())), "ignore_paths")
+}
+
+func TestRun_InvalidIgnorePathsIsAFailureNotASilentSkip(t *testing.T) {
+	res := Run(ignoring("!x"), goProject, cleanScanners())
+	assert.True(t, res.Failed())
+}

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"pipelineguard/internal/ignore"
 	"pipelineguard/internal/parsers"
 )
 
@@ -324,10 +325,23 @@ var otherManifests = []string{
 // dependencyGaps lists dependencies that no scanner could see: trivy silently
 // skips a package.json without a lock file, which would look like a clean one.
 func dependencyGaps(files []string) []Gap {
+	gaps, _ := dependencyGapsIgnoring(files, ignore.Matcher{})
+	return gaps
+}
+
+// dependencyGapsIgnoring is dependencyGaps for a project with ignore_paths: a
+// manifest that ignored matches is not reported, and neither does it count as a
+// file trivy can read. It returns how many gaps were hidden that way. Lock files
+// still count as present when ignored, because they are still next to the
+// manifest.
+func dependencyGapsIgnoring(files []string, ignored ignore.Matcher) (gaps []Gap, hidden int) {
 	present := make(map[string]bool, len(files))
 	readable := false
 	for _, f := range files {
 		present[f] = true
+		if ignored.Match(f) {
+			continue
+		}
 		name := strings.ToLower(path.Base(f))
 		readable = readable || slices.Contains(otherManifests, name)
 		for _, locks := range lockFiles {
@@ -335,10 +349,13 @@ func dependencyGaps(files []string) []Gap {
 		}
 	}
 
-	var gaps []Gap
 	for _, f := range files {
 		locks, ok := lockFiles[path.Base(f)]
 		if !ok || hasLock(f, locks, present) {
+			continue
+		}
+		if ignored.Match(f) {
+			hidden++
 			continue
 		}
 		gaps = append(gaps, Gap{
@@ -346,10 +363,10 @@ func dependencyGaps(files []string) []Gap {
 			Why:  "falta el archivo que fija sus versiones (por ejemplo, " + locks[0] + "). Instala las dependencias para generarlo y súbelo a git",
 		})
 	}
-	if len(gaps) == 0 && !readable {
+	if len(gaps) == 0 && hidden == 0 && !readable {
 		gaps = append(gaps, Gap{What: areaDeps, Why: "no encontré archivos de dependencias que trivy sepa leer"})
 	}
-	return gaps
+	return gaps, hidden
 }
 
 // hasLock looks for a lock file next to the manifest or in any parent folder,

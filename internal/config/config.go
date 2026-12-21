@@ -10,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"pipelineguard/internal/ignore"
 	"pipelineguard/internal/scoring"
 )
 
@@ -72,7 +73,8 @@ func DefaultConfig() Config {
 // clearing untouched entries; this is covered by config_test.go).
 //
 // FailThreshold must be one of "CRITICAL", "HIGH", "MEDIUM" (case-sensitive);
-// anything else is a descriptive error. Malformed YAML is returned as an error
+// anything else is a descriptive error. Every ignore_paths pattern must be
+// accepted by internal/ignore, otherwise the error names the pattern. Malformed YAML is returned as an error
 // wrapped with %w, never a panic.
 func Load(path string) (Config, error) {
 	cfg := DefaultConfig()
@@ -92,6 +94,10 @@ func Load(path string) (Config, error) {
 	if _, ok := validFailThresholds[cfg.FailThreshold]; !ok {
 		return Config{}, fmt.Errorf(
 			"invalid fail_threshold %q: must be one of CRITICAL, HIGH, MEDIUM", cfg.FailThreshold)
+	}
+
+	if _, err := ignore.New(cfg.IgnorePaths); err != nil {
+		return Config{}, fmt.Errorf("invalid ignore_paths: %w", err)
 	}
 
 	return cfg, nil

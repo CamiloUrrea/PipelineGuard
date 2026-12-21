@@ -17,8 +17,7 @@ El valor del proyecto no está en la detección (eso ya lo hacen bien las herram
 - Distribución como composite action + binario en GitHub Releases.
 
 ### Fuera de alcance para v1 (roadmap)
-- **Pendiente, sin versión asignada** — aplicación real de `ignore_paths` (hoy se acepta en el YAML pero no se aplica).
-- **v1.2** — `pipelineguard check`: revisión local antes de publicar (ver `docs/check.md`); separar las claves nuevas del PR de las antiguas, según su commit; aplicar `ignore_paths`.
+- **v1.2** — `pipelineguard check`: revisión local antes de publicar (ver `docs/check.md`); separar las claves nuevas del PR de las antiguas, según su commit; aplicar `ignore_paths` (hecho).
 - **v1.3** — soporte para Checkov/tfsec (IaC).
 - **v1.4** — firma de binarios con cosign (Sigstore) para trazabilidad de la cadena de suministro.
 - Futuro — dashboard web con tendencia histórica del risk score por repo.
@@ -160,9 +159,8 @@ severity_weights:
   INFO: 0
 ```
 
-> `ignore_paths` (lista de globs) se **acepta** en el YAML, pero **no se aplica**
-> (ni en v1.0.x ni en v1.1.0): ningún código filtra hallazgos ni rutas con él.
-> Está pendiente, sin versión asignada (ver `docs/config.md`).
+> `ignore_paths` (lista de reglas tipo `.gitignore`) se **aplica desde v1.2.0**;
+> hasta v1.1.1 se aceptaba y no hacía nada (ver `docs/config.md`).
 
 ## 9. Salidas
 
@@ -192,7 +190,6 @@ severity_weights:
 |---|---|
 | v1.0 | gitleaks + trivy, modo informativo, comentario en PR + SARIF |
 | v1.1 | publicada: el binario sigue a la versión de la Action; SARIF y comentario como integraciones opcionales; reporte en el resumen del job |
-| v1.2 | `pipelineguard check` en local; claves nuevas y antiguas por separado; `ignore_paths` |
+| v1.2 | `pipelineguard check` en local; claves nuevas y antiguas por separado; `ignore_paths` (aplicado) |
 | v1.3 | soporte IaC (Checkov/tfsec) |
 | v1.4 | firma de binarios con cosign |
-| Sin versión asignada | aplicar `ignore_paths` (pendiente) |

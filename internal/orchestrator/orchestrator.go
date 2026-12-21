@@ -12,6 +12,7 @@ import (
 	"fmt"
 
 	"pipelineguard/internal/config"
+	"pipelineguard/internal/ignore"
 	"pipelineguard/internal/parsers"
 	"pipelineguard/internal/policy"
 	"pipelineguard/internal/report"
@@ -68,12 +69,22 @@ type Result struct {
 // that reads the history. A shallow clone is a warning, not an error; failing to
 // read the repository at all is an error.
 //
+// Findings in a path matched by cfg.IgnorePaths (both scanners) are dropped
+// before the score, the policy and both reports; how many is stated in the
+// Markdown and in Warnings, because an ignored finding is not "no finding".
+//
 // cfg.Scanners.Semgrep is not implemented: setting it to true changes
 // nothing in the result, but adds a notice to Result.Warnings.
 func Run(cfg config.Config, runGitleaks, runTrivy ScannerFunc, repo Repo) (Result, error) {
 	var findings []parsers.Finding
 	var warnings []string
 	var coverageNotices []string
+
+	ignored, err := ignore.New(cfg.IgnorePaths)
+	if err != nil {
+		return Result{}, fmt.Errorf("invalid ignore_paths: %w", err)
+	}
+	ignoredCount := 0
 
 	if cfg.Scanners.Semgrep {
 		warnings = append(warnings, semgrepNotImplementedWarning)
@@ -95,6 +106,7 @@ func Run(cfg config.Config, runGitleaks, runTrivy ScannerFunc, repo Repo) (Resul
 		if shallow {
 			coverageNotices = append(coverageNotices, shallowCloneNotice)
 		}
+		parsed = dropIgnored(parsed, ignored, &ignoredCount)
 		locateInHead(parsed, repo)
 		findings = append(findings, parsed...)
 	}
@@ -108,14 +120,17 @@ func Run(cfg config.Config, runGitleaks, runTrivy ScannerFunc, repo Repo) (Resul
 		if err != nil {
 			return Result{}, fmt.Errorf("parsing trivy output: %w", err)
 		}
-		findings = append(findings, parsed...)
+		findings = append(findings, dropIgnored(parsed, ignored, &ignoredCount)...)
 	}
 
 	warnings = append(warnings, coverageNotices...)
+	if ignoredCount > 0 {
+		warnings = append(warnings, fmt.Sprintf("se ignoraron %d hallazgo(s) por ignore_paths", ignoredCount))
+	}
 
 	score := scoring.ComputeScore(findings, cfg.SeverityWeights)
 	counts := scoring.CountBySeverity(findings)
-	markdown := report.GenerateMarkdown(findings, score, counts, coverageNotices)
+	markdown := report.GenerateMarkdownWith(findings, score, counts, coverageNotices, report.Options{IgnoredByPath: ignoredCount})
 
 	sarifBytes, err := report.GenerateSARIF(findings)
 	if err != nil {
@@ -155,4 +170,18 @@ func locateInHead(findings []parsers.Finding, repo Repo) {
 			f.LineGone = true
 		}
 	}
+}
+
+// dropIgnored returns the findings whose file is not matched by ignored, and adds
+// the number it dropped to *count.
+func dropIgnored(findings []parsers.Finding, ignored ignore.Matcher, count *int) []parsers.Finding {
+	kept := findings[:0:0]
+	for _, f := range findings {
+		if ignored.Match(f.File) {
+			*count++
+			continue
+		}
+		kept = append(kept, f)
+	}
+	return kept
 }

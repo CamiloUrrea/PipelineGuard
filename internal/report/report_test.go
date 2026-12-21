@@ -261,3 +261,37 @@ func TestMessageWithContext_FixedVersion(t *testing.T) {
 	f.FixedVersion = ""
 	assert.Equal(t, "m (sin corrección disponible)", messageWithContext(f))
 }
+
+func TestGenerateMarkdownWith_ZeroOptionsEqualsGenerateMarkdown(t *testing.T) {
+	findings := []parsers.Finding{{Tool: "gitleaks", Severity: "HIGH", File: "a.py", Line: 1, Rule: "r", Message: "m"}}
+	counts := map[string]int{"HIGH": 1}
+	assert.Equal(t,
+		GenerateMarkdown(findings, 3, counts, []string{"n"}),
+		GenerateMarkdownWith(findings, 3, counts, []string{"n"}, Options{}))
+}
+
+func TestGenerateMarkdownWith_IgnoredLineSitsBelowCoverageNotices(t *testing.T) {
+	findings := []parsers.Finding{{Tool: "gitleaks", Severity: "HIGH", File: "a.py", Line: 1, Rule: "r", Message: "m"}}
+	out := GenerateMarkdownWith(findings, 3, map[string]int{"HIGH": 1}, []string{"falta historial"}, Options{IgnoredByPath: 2})
+
+	assert.Contains(t, out, "> ℹ️ Se ignoraron 2 hallazgo(s) por ignore_paths.")
+	assert.Less(t, strings.Index(out, "Revisión incompleta"), strings.Index(out, "Se ignoraron"))
+	assert.Less(t, strings.Index(out, "Se ignoraron"), strings.Index(out, "| Severidad | Hallazgos |"))
+}
+
+func TestGenerateMarkdownWith_EverythingIgnoredIsNotAClaimOfNoFindings(t *testing.T) {
+	out := GenerateMarkdownWith(nil, 0, map[string]int{}, nil, Options{IgnoredByPath: 3})
+	assert.Contains(t, out, "Se ignoraron 3 hallazgo(s)")
+	assert.Contains(t, out, "No quedaron hallazgos fuera de ignore_paths.")
+	assert.NotContains(t, out, "✅")
+	assert.NotContains(t, out, "No se encontraron hallazgos")
+
+	out = GenerateMarkdownWith(nil, 0, map[string]int{}, []string{"n"}, Options{IgnoredByPath: 3})
+	assert.Contains(t, out, "No quedaron hallazgos fuera de ignore_paths en lo que se pudo revisar.")
+	assert.NotContains(t, out, "✅")
+}
+
+func TestGenerateMarkdownWith_NothingIgnoredAddsNothing(t *testing.T) {
+	out := GenerateMarkdownWith(nil, 0, map[string]int{}, nil, Options{})
+	assert.NotContains(t, out, "ignore_paths")
+}

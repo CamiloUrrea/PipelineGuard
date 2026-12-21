@@ -55,9 +55,12 @@ como `[]byte` (no se guarda a disco aquí).
 cambian `Findings`, `ShouldFail` ni el exit code. El orquestador **no** los
 imprime (no conoce `os.Stderr`); `cmd/pipelineguard` los escribe a **stderr**
 como `pipelineguard: warning: <texto>`, nunca a stdout, para no contaminar el
-Markdown del comentario (ver `docs/cmd.md`). Hoy hay dos: el de semgrep (punto 3
-del flujo) y el de clon superficial. Este último va **también en el Markdown**,
-porque indica que algo no se pudo revisar (ver "El repositorio git").
+Markdown del comentario (ver `docs/cmd.md`). Hoy hay tres: el de semgrep (punto 3
+del flujo), el de clon superficial y, desde v1.2.0, `se ignoraron N hallazgo(s)
+por ignore_paths` (solo si N > 0). El de clon superficial va **también en el
+Markdown**, porque indica que algo no se pudo revisar (ver "El repositorio git");
+el de `ignore_paths` también, como `> ℹ️ Se ignoraron N hallazgo(s) por
+ignore_paths.`
 
 ## Flujo de `Run`
 
@@ -66,7 +69,9 @@ porque indica que algo no se pudo revisar (ver "El repositorio git").
      `fmt.Errorf("running gitleaks scanner: %w", err)`.
    - si no, parsea con `parsers.ParseGitleaks`. Si el parseo falla → `Run`
      devuelve `fmt.Errorf("parsing gitleaks output: %w", err)`.
-   - los `Finding` resultantes se acumulan.
+   - los `Finding` cuyo `File` coincide con `cfg.IgnorePaths` (`internal/ignore`)
+     se descartan y se cuentan; el resto se acumula. Lo mismo vale para trivy.
+     Si una regla es inválida, `Run` devuelve un error (`Load` ya la valida).
    - pregunta a `repo.IsShallow()`: un error aborta `Run` (git no puede leer el
      repositorio); `true` agrega el aviso de clon superficial.
    - ubica cada hallazgo en `HEAD` con `repo.CurrentLine` (ver "El repositorio git").
@@ -79,9 +84,12 @@ porque indica que algo no se pudo revisar (ver "El repositorio git").
    agrega a `Result.Warnings` el aviso
    `scanners.semgrep está en true, pero semgrep no está implementado ni está en el roadmap: se ignora`.
    No es un error.
+   Lo descartado por `ignore_paths` sale antes de la puntuación, la política, el
+   Markdown y el SARIF. Con N > 0 se agrega el aviso a `Result.Warnings` y se
+   pasa N a `report.GenerateMarkdownWith`. Con 0 no cambia nada.
 4. `score := scoring.ComputeScore(findings, cfg.SeverityWeights)`
 5. `counts := scoring.CountBySeverity(findings)`
-6. `markdown := report.GenerateMarkdown(findings, score, counts, coverageNotices)`
+6. `markdown := report.GenerateMarkdownWith(findings, score, counts, coverageNotices, report.Options{IgnoredByPath: n})`
 7. `sarifBytes, err := report.GenerateSARIF(findings)` — si falla, `Run` devuelve
    `fmt.Errorf("generating SARIF report: %w", err)`.
 8. `shouldFail, reason := policy.ShouldFail(findings, cfg)`

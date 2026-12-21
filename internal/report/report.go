@@ -69,28 +69,49 @@ func messageWithContext(f parsers.Finding) string {
 	return fmt.Sprintf("%s (commit %s)", f.Message, commit)
 }
 
-// GenerateMarkdown builds the PR-comment Markdown report.
+// Options are the extra facts GenerateMarkdownWith can show. The zero value
+// gives the same report as GenerateMarkdown.
+type Options struct {
+	// IgnoredByPath is how many findings ignore_paths removed before the report.
+	// When positive, the report says so: they are not "no findings".
+	IgnoredByPath int
+}
+
+// GenerateMarkdown builds the PR-comment Markdown report with no extra options.
+// See GenerateMarkdownWith.
+func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity map[string]int, coverageNotices []string) string {
+	return GenerateMarkdownWith(findings, score, countsBySeverity, coverageNotices, Options{})
+}
+
+// GenerateMarkdownWith builds the PR-comment Markdown report.
 //
 //   - Always: a title line with the total risk score.
 //   - If countsBySeverity is non-empty: a summary table of counts, in
 //     severityDisplayOrder, listing only the severities present.
 //   - Each coverage notice, right below the title: something that could not be
 //     reviewed must be seen before the results.
+//   - If opts.IgnoredByPath > 0: a line saying how many findings ignore_paths
+//     hid, below the coverage notices.
 //   - If findings is empty: a short "no findings" line (no empty table), which
-//     claims nothing beyond what was reviewed when there are coverage notices.
+//     claims nothing beyond what was reviewed when there are coverage notices,
+//     and nothing beyond what ignore_paths left in view when it hid findings.
 //   - Otherwise: a detail table sorted by severity (severityDisplayOrder) and,
 //     within a severity, by file name. Every text cell goes through
 //     escapeTableCell so a "|" inside a finding cannot break the table.
 //   - The detail table lists at most maxDetailRows rows and the whole report
 //     stays within maxMarkdownChars; when rows are omitted, a notice says how
 //     many and points to the Security tab / SARIF for the full list.
-func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity map[string]int, coverageNotices []string) string {
+func GenerateMarkdownWith(findings []parsers.Finding, score int, countsBySeverity map[string]int, coverageNotices []string, opts Options) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "## 🛡️ PipelineGuard — Risk Score: %d\n", score)
 
 	for _, notice := range coverageNotices {
 		fmt.Fprintf(&b, "\n> ⚠️ **Revisión incompleta:** %s\n", notice)
+	}
+
+	if opts.IgnoredByPath > 0 {
+		fmt.Fprintf(&b, "\n> ℹ️ Se ignoraron %d hallazgo(s) por ignore_paths.\n", opts.IgnoredByPath)
 	}
 
 	if len(countsBySeverity) > 0 {
@@ -104,6 +125,14 @@ func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity ma
 	}
 
 	if len(findings) == 0 {
+		switch {
+		case opts.IgnoredByPath > 0 && len(coverageNotices) > 0:
+			b.WriteString("\nNo quedaron hallazgos fuera de ignore_paths en lo que se pudo revisar.\n")
+			return b.String()
+		case opts.IgnoredByPath > 0:
+			b.WriteString("\nNo quedaron hallazgos fuera de ignore_paths.\n")
+			return b.String()
+		}
 		if len(coverageNotices) > 0 {
 			b.WriteString("\nNo se encontraron hallazgos en lo que se pudo revisar.\n")
 			return b.String()

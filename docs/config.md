@@ -67,15 +67,40 @@ severity_weights:
 | `fail_threshold`   | `string`         | Umbral de **severidad** para el enforcement: `CRITICAL` \| `HIGH` \| `MEDIUM`. Se compara hallazgo por hallazgo; **no** tiene relación con el risk score total. |
 | `severity_weights` | `map[string]int` | Peso de cada severidad en el risk score. Sobreescribe los pesos por defecto llave por llave. |
 
-### `ignore_paths`: aceptado, pero **todavía no se aplica** (pendiente, sin versión asignada)
+### `ignore_paths`: se aplica desde v1.2.0
 
-`Config` tiene el campo `IgnorePaths` (`ignore_paths` en el YAML, `[]string`), y
-`Load` lo parsea y lo guarda tal cual. **Ningún código lo usa**: no se filtran
-hallazgos ni rutas, y no se pasa a gitleaks ni a trivy. Escribir
-`ignore_paths` en `.pipelineguard.yml` **no tiene ningún efecto** (ni en v1.0.x ni en v1.1.0): los
-hallazgos en esas rutas siguen apareciendo en el reporte, en el SARIF y en la
-decisión de enforcement. Por eso no aparece en el ejemplo de arriba. Queda
-pendiente, sin versión asignada.
+> **Aviso al actualizar:** hasta `v1.1.1`, `ignore_paths` se aceptaba en el YAML y
+> **no hacía nada**. Desde `v1.2.0` se aplica. Si tu `.pipelineguard.yml` ya lo
+> tenía escrito, al actualizar empezará a ocultar hallazgos. Revisa la lista.
+
+`ignore_paths` (`[]string`) saca del resultado los hallazgos **de gitleaks y de
+trivy** cuyo archivo coincide con alguna regla. Se descartan antes del risk score,
+de los conteos, de la política (`enforce`), del Markdown y del SARIF. En
+`pipelineguard check` se aplica a las claves (historial y cambios sin commit), a
+los archivos sensibles, a las dependencias y a los avisos de dependencias sin
+archivo de versiones fijas.
+
+Nada se oculta en silencio: si se ignoró algo, el Markdown lo dice cerca del
+inicio (`> ℹ️ Se ignoraron N hallazgo(s) por ignore_paths.`), el binario lo
+avisa en stderr y `check` lo muestra en `Text` y en `--for-agent`. Si se ignoró
+todo, el reporte no dice "No se encontraron hallazgos": dice que no quedaron
+hallazgos fuera de `ignore_paths`. Con `check`, un área cuyos únicos hallazgos se
+ignoraron no se lista como "REVISADO, SIN PROBLEMAS".
+
+Es un subconjunto de `.gitignore`, implementado en `internal/ignore`:
+
+| Regla | Significado |
+|---|---|
+| `*` y `?` | No cruzan `/`. También se admiten clases `[a-z]`. |
+| `**` | Como segmento completo, cualquier cantidad de carpetas (`a/**/b`). Al final (`a/**`) exige al menos un nivel. |
+| Sin `/` (salvo al final) | Coincide en cualquier profundidad: `*.pem`, `secret.txt`. |
+| Con `/` | Se ancla a la raíz del repositorio: `docs/api`. Se acepta un `/` o `./` inicial. |
+| Carpeta | Si la regla coincide con una carpeta, se ignora todo lo que tiene dentro: `testdata/`, `docs`, `a/b`. Con `/` al final solo coincide con carpetas, no con un archivo del mismo nombre. |
+| Rutas | Siempre con `/`, relativas a la raíz (las `\` de la ruta se convierten a `/`; las de la regla no). Distingue mayúsculas. |
+
+No se admite la negación (`!x`) ni los comentarios: una regla vacía, con `!`, con
+un `[` sin cerrar, con segmentos vacíos (`a//b`) o con `..` es un **error de
+configuración** (exit `2`) que nombra la regla. `Load` lo valida.
 
 ## Comportamiento de merge con los defaults
 
@@ -99,7 +124,7 @@ struct anidado como en el mapa, **no hace falta merge manual campo por campo** e
 
 - **Slices (`ignore_paths`)**: yaml.v3 **reemplaza** el slice completo, no
   concatena. Como el default es `nil`, cualquier lista del YAML simplemente pasa
-  a ser el valor.
+  a ser el valor. `Load` además valida cada regla (ver arriba).
 
 ## Cómo correr los tests
 

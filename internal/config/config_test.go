@@ -158,3 +158,24 @@ func TestLoad_MalformedYAMLReturnsError(t *testing.T) {
 		assert.Error(t, err)
 	})
 }
+
+func TestLoad_InvalidIgnorePathsReturnsErrorNamingThePattern(t *testing.T) {
+	for _, pattern := range []string{"!keep.txt", "[abc", ""} {
+		path := writeConfig(t, "ignore_paths:\n  - ok/\n  - '"+pattern+"'\n")
+
+		_, err := Load(path)
+
+		require.Errorf(t, err, "pattern %s", pattern)
+		assert.Contains(t, err.Error(), "ignore_paths")
+		assert.Contains(t, err.Error(), pattern)
+	}
+}
+
+func TestLoad_ValidIgnorePathsAreKept(t *testing.T) {
+	path := writeConfig(t, "ignore_paths:\n  - testdata/\n  - '**/*.pem'\n")
+
+	cfg, err := Load(path)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"testdata/", "**/*.pem"}, cfg.IgnorePaths)
+}

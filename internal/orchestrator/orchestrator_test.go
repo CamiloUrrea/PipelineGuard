@@ -276,3 +276,77 @@ func TestRun_LocatesGitleaksFindingsInHead(t *testing.T) {
 	assert.Equal(t, 2, res.Findings[0].Line)
 	assert.False(t, res.Findings[1].LineGone)
 }
+
+const twoToolsJSON = `[
+  {"Description": "a", "StartLine": 1, "File": "testdata/a.py", "RuleID": "r", "Commit": "c1"},
+  {"Description": "b", "StartLine": 2, "File": "src/b.py", "RuleID": "r", "Commit": "c2"}
+]`
+
+const trivyTwoFilesJSON = `{
+  "Results": [
+    {"Target": "vendor/go.sum", "Vulnerabilities": [
+      {"VulnerabilityID": "CVE-1", "PkgName": "p", "InstalledVersion": "1.0.0", "Title": "boom", "Severity": "CRITICAL"}]},
+    {"Target": "go.sum", "Vulnerabilities": [
+      {"VulnerabilityID": "CVE-2", "PkgName": "q", "InstalledVersion": "1.0.0", "Title": "boom", "Severity": "LOW"}]}
+  ]
+}`
+
+func TestRun_IgnorePathsDropsFindingsOfBothScanners(t *testing.T) {
+	c := cfgWith(true, true)
+	c.Enforce = true
+	c.IgnorePaths = []string{"testdata/", "vendor"}
+
+	res, err := Run(c, bytesFunc(twoToolsJSON), bytesFunc(trivyTwoFilesJSON), fullRepo)
+
+	require.NoError(t, err)
+	require.Len(t, res.Findings, 2)
+	assert.Equal(t, "src/b.py", res.Findings[0].File)
+	assert.Equal(t, "go.sum", res.Findings[1].File)
+	assert.NotContains(t, res.Markdown, "testdata/a.py")
+	assert.NotContains(t, res.Markdown, "vendor/go.sum")
+	assert.NotContains(t, string(res.SARIF), "testdata/a.py")
+	assert.NotContains(t, string(res.SARIF), "vendor/go.sum")
+	assert.Contains(t, res.Markdown, "> ℹ️ Se ignoraron 2 hallazgo(s) por ignore_paths.")
+	assert.Contains(t, res.Warnings, "se ignoraron 2 hallazgo(s) por ignore_paths")
+	// The ignored findings (a gitleaks one and a trivy CRITICAL) must not count
+	// for the counts or the policy: only src/b.py is CRITICAL now.
+	assert.Equal(t, 1, res.Counts["LOW"])
+	assert.Equal(t, 1, res.Counts["CRITICAL"])
+	assert.True(t, res.ShouldFail)
+	assert.Contains(t, res.Reason, "1 hallazgo(s)")
+}
+
+func TestRun_IgnorePathsEverythingIgnoredIsNotAllClear(t *testing.T) {
+	c := cfgWith(true, false)
+	c.IgnorePaths = []string{"testdata/", "src/"}
+
+	res, err := Run(c, bytesFunc(twoToolsJSON), mustNotCall(t), fullRepo)
+
+	require.NoError(t, err)
+	assert.Empty(t, res.Findings)
+	assert.Contains(t, res.Markdown, "Se ignoraron 2 hallazgo(s)")
+	assert.NotContains(t, res.Markdown, "✅")
+}
+
+func TestRun_NothingIgnoredAddsNoOutput(t *testing.T) {
+	c := cfgWith(true, false)
+	c.IgnorePaths = []string{"nowhere/"}
+
+	res, err := Run(c, bytesFunc(twoToolsJSON), mustNotCall(t), fullRepo)
+	base, err2 := Run(cfgWith(true, false), bytesFunc(twoToolsJSON), mustNotCall(t), fullRepo)
+
+	require.NoError(t, err)
+	require.NoError(t, err2)
+	assert.Equal(t, base.Markdown, res.Markdown)
+	assert.Equal(t, base.Warnings, res.Warnings)
+}
+
+func TestRun_InvalidIgnorePathsIsAnError(t *testing.T) {
+	c := cfgWith(true, false)
+	c.IgnorePaths = []string{"!x"}
+
+	_, err := Run(c, mustNotCall(t), mustNotCall(t), fullRepo)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "!x")
+}
