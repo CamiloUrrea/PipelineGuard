@@ -5,9 +5,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"pipelineguard/internal/accept"
 	"pipelineguard/internal/check"
 	"pipelineguard/internal/config"
 	"pipelineguard/internal/gitrepo"
@@ -30,6 +32,10 @@ type prePushDeps struct {
 	// gitleaks scans the commits `git log <logOpts>` lists.
 	gitleaks func(logOpts string) ([]byte, error)
 	chdir    func(string) error
+	// loadAccepted and now are optional: by default the file is read from disk
+	// and the clock is time.Now.
+	loadAccepted func(path string, now time.Time) (*accept.Set, error)
+	now          func() time.Time
 }
 
 // maxPushPlaces is how many locations of the same secret are listed.
@@ -69,6 +75,19 @@ func runPrePush(remote string, stdin io.Reader, deps prePushDeps, stderr io.Writ
 	if err != nil {
 		return toolFailure(err)
 	}
+	loadAccepted, now := deps.loadAccepted, deps.now
+	if loadAccepted == nil {
+		loadAccepted = accept.Load
+	}
+	if now == nil {
+		now = time.Now
+	}
+	// A broken file stops the push, as a broken config does: never read it as
+	// "nothing accepted".
+	accepted, err := loadAccepted(filepath.Join(root, accept.FileName), now())
+	if err != nil {
+		return toolFailure(err)
+	}
 	if !cfg.Scanners.Gitleaks {
 		say("PipelineGuard: gitleaks está desactivado en %s, así que no se revisaron claves en este push.", defaultConfigPath)
 		return 0
@@ -99,6 +118,13 @@ func runPrePush(remote string, stdin io.Reader, deps prePushDeps, stderr io.Writ
 	if hidden := len(findings) - len(kept); hidden > 0 {
 		say("PipelineGuard: se ignoraron %d hallazgo(s) por ignore_paths.", hidden)
 	}
+	kept, _ = dropAcceptedSecrets(kept, accepted)
+	if line := accept.AcceptedLine(accepted.Hidden()); line != "" {
+		say("PipelineGuard: %s", line)
+	}
+	if line := accept.ExpiredLine(accepted.Expired()); line != "" {
+		say("PipelineGuard: %s", line)
+	}
 	if len(kept) == 0 {
 		return 0
 	}
@@ -121,6 +147,18 @@ func runPrePush(remote string, stdin io.Reader, deps prePushDeps, stderr io.Writ
 	say("  3. Ejecuta `pipelineguard check` para ver la explicación completa.")
 	say("\n%s", skipOnce)
 	return 1
+}
+
+// dropAcceptedSecrets removes the findings whose key is accepted, and says how
+// many.
+func dropAcceptedSecrets(findings []parsers.Finding, acc *accept.Set) ([]parsers.Finding, int) {
+	var kept []parsers.Finding
+	for _, f := range findings {
+		if !acc.Hide(accept.KeyFor(f)) {
+			kept = append(kept, f)
+		}
+	}
+	return kept, len(findings) - len(kept)
 }
 
 func newPrePushCmd() *cobra.Command {

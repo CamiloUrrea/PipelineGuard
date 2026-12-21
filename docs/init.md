@@ -65,7 +65,9 @@ junto con `--hook`.
 4. Respeta `.pipelineguard.yml` de la raíz: `ignore_paths` (dice cuántos
    hallazgos ignoró) y `scanners.gitleaks: false` (avisa de que no se revisaron
    claves y deja pasar). `fail_threshold` no importa: una clave siempre detiene el
-   push. `.gitleaksignore` sigue funcionando.
+   push. `.gitleaksignore` sigue funcionando. También respeta
+   `.pipelineguard-accepted.yml` de la raíz (ver `docs/accept.md`): lo aceptado no
+   detiene el push pero se cuenta en stderr, y un archivo inválido sí lo detiene.
 
 La salida va a stderr y es corta: nada si no hay nada que decir. Con claves, dice
 cuántas son, dónde están, qué hacer (revocarla si ya se compartió; sacarla del

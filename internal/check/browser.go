@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"pipelineguard/internal/accept"
 	"pipelineguard/internal/ignore"
 )
 
@@ -385,6 +386,8 @@ type browserResult struct {
 	// hidden is how many files ignore_paths kept out that would have produced a
 	// finding.
 	hidden int
+	// accepted is how many findings (a name in a file) an acceptance hid.
+	accepted int
 	// examined is how many eligible files were read and were not ignored.
 	examined int
 	gaps     []Gap
@@ -392,6 +395,13 @@ type browserResult struct {
 
 // browserSecrets reads the eligible files and builds one item per exposed name.
 func browserSecrets(files []string, ignored ignore.Matcher, read func(string) ([]byte, error)) browserResult {
+	return browserSecretsAccepting(files, ignored, nil, read)
+}
+
+// browserSecretsAccepting is browserSecrets for a project with accepted
+// findings. The finding is a name in one file: accepting it leaves the same name
+// in another file reported.
+func browserSecretsAccepting(files []string, ignored ignore.Matcher, acc *accept.Set, read func(string) ([]byte, error)) browserResult {
 	var res browserResult
 	eligible := slices.Clone(files)
 	slices.Sort(eligible)
@@ -406,6 +416,9 @@ func browserSecrets(files []string, ignored ignore.Matcher, read func(string) ([
 	}
 
 	found := make(map[string]*exposure)
+	// decided remembers the verdict on each key, so a name read on several lines
+	// of one file is one finding.
+	decided := make(map[string]bool)
 	var tooLarge, failed []string
 	for _, f := range eligible {
 		skip := ignored.Match(f)
@@ -435,6 +448,18 @@ func browserSecrets(files []string, ignored ignore.Matcher, read func(string) ([
 			}
 			exposed = true
 			if skip {
+				continue
+			}
+			key := accept.BrowserKey(h.name, f)
+			hide, seen := decided[key]
+			if !seen {
+				hide = acc.Hide(key)
+				decided[key] = hide
+				if hide {
+					res.accepted++
+				}
+			}
+			if hide {
 				continue
 			}
 			e := found[h.name]
@@ -477,11 +502,12 @@ func browserSecrets(files []string, ignored ignore.Matcher, read func(string) ([
 func browserItem(name string, e *exposure) Item {
 	prefix, _ := publicPrefix(name)
 	byPlace := func(a, b place) int { return cmp.Or(strings.Compare(a.file, b.file), a.line-b.line) }
-	var where []string
+	var where, keys []string
 	for _, group := range [][]place{e.code, e.env} {
 		sorted := slices.Compact(slices.SortedFunc(slices.Values(group), byPlace))
 		for _, p := range sorted {
 			where = append(where, p.String())
+			keys = append(keys, accept.BrowserKey(name, p.file))
 		}
 	}
 
@@ -497,13 +523,14 @@ func browserItem(name string, e *exposure) Item {
 		Severity: "CRITICAL",
 		Title:    title,
 		Where:    where,
+		Keys:     uniqueSorted(keys),
 		Why: fmt.Sprintf("El prefijo `%s` hace que el framework copie el valor de esta variable en %s, aunque `.env` esté en `.gitignore`. "+
 			"Se detecta por el nombre: PipelineGuard no leyó el valor, así que puede que no sea realmente secreta.", prefix, host),
 		Fix: []string{
 			"Si ya publicaste o compartiste la app con una clave real en esta variable, revócala en el servicio que la emitió y crea una nueva. Hazlo primero: quitarla del código no borra lo que ya descargaron.",
 			fmt.Sprintf("Cámbiale el nombre a `%s`, sin el prefijo, y léela solo en el servidor: %s. %s debe llamar a eso, no al servicio con la clave.", safe, server, capitalize(reach)),
 			"Renombrarla sola rompe el código que la usa en " + reach + ": mueve también esa llamada al servidor.",
-			"Si esta variable en realidad no es secreta, puedes ocultar el aviso con `ignore_paths` en `.pipelineguard.yml` o dándole un nombre que no parezca privado.",
+			"Si esta variable en realidad no es secreta, acepta el aviso con `pipelineguard accept " + idPlaceholder + " --reason \"...\"` o dale un nombre que no parezca privado.",
 		},
 	}
 }

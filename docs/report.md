@@ -20,6 +20,10 @@ Estructura del Markdown generado:
    resultado.
    Si `Options.IgnoredByPath > 0` (`GenerateMarkdownWith`, desde v1.2.0), después
    de los avisos va `> ℹ️ Se ignoraron N hallazgo(s) por ignore_paths.`
+   Con `Options.Accepted > 0` (desde v1.3.0) va, junto a la de `ignore_paths`,
+   `> ℹ️ N hallazgo(s) aceptado(s) en .pipelineguard-accepted.yml.` y, con
+   `Options.AcceptedExpired > 0`, `> ℹ️ N aceptación(es) de
+   .pipelineguard-accepted.yml venció(ieron): sus hallazgos vuelven a aparecer.`
    `GenerateMarkdown` es `GenerateMarkdownWith` con `Options{}`.
 2. **Tabla resumen de conteo por severidad**: solo si `countsBySeverity` no está
    vacío. Se listan únicamente las severidades presentes en el mapa, en el orden
@@ -30,7 +34,10 @@ Estructura del Markdown generado:
    texto es `No se encontraron hallazgos en lo que se pudo revisar.`, sin "✅".
    Si `ignore_paths` ocultó hallazgos, no se afirma que no hay nada:
    `No quedaron hallazgos fuera de ignore_paths.` (con avisos de cobertura,
-   `… en lo que se pudo revisar.`), también sin "✅".
+   `… en lo que se pudo revisar.`), también sin "✅". Lo mismo si los ocultó
+   `accept` (`Options.Accepted`): `No quedaron hallazgos fuera de lo aceptado en
+   .pipelineguard-accepted.yml.`, o `… fuera de ignore_paths ni de lo aceptado en
+   …` si hubo ambos. El "✅" solo aparece cuando no se ocultó nada.
 4. **Si hay `findings`**: una tabla de detalle con columnas
    `Severidad | Herramienta | Archivo:Línea | Regla | Mensaje`, ordenada por
    severidad (mismo orden fijo, `CRITICAL` primero) y, dentro de una misma

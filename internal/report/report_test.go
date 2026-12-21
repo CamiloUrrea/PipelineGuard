@@ -389,3 +389,36 @@ func TestGenerateMarkdown_NothingOfASectionFitsSaysSo(t *testing.T) {
 	assert.Contains(t, out, "No se muestran por el límite de tamaño")
 	assert.Contains(t, out, "se omitieron 2 ")
 }
+
+func TestGenerateMarkdownWith_AcceptedLinesSitNextToTheIgnoredOne(t *testing.T) {
+	findings := []parsers.Finding{{Tool: "gitleaks", Severity: "HIGH", File: "a.py", Line: 1, Rule: "r", Message: "m"}}
+	out := GenerateMarkdownWith(findings, 3, map[string]int{"HIGH": 1}, []string{"falta historial"},
+		Options{IgnoredByPath: 2, Accepted: 4, AcceptedExpired: 1})
+
+	assert.Contains(t, out, "> ℹ️ 4 hallazgo(s) aceptado(s) en .pipelineguard-accepted.yml.")
+	assert.Contains(t, out, "> ℹ️ 1 aceptación(es) de .pipelineguard-accepted.yml venció(ieron): sus hallazgos vuelven a aparecer.")
+	assert.Less(t, strings.Index(out, "Se ignoraron"), strings.Index(out, "aceptado(s)"))
+	assert.Less(t, strings.Index(out, "aceptado(s)"), strings.Index(out, "| Severidad | Hallazgos |"))
+}
+
+func TestGenerateMarkdownWith_EverythingAcceptedIsNotAClaimOfNoFindings(t *testing.T) {
+	for opts, want := range map[Options]string{
+		{Accepted: 2}:                   "No quedaron hallazgos fuera de lo aceptado en .pipelineguard-accepted.yml.",
+		{Accepted: 2, IgnoredByPath: 1}: "No quedaron hallazgos fuera de ignore_paths ni de lo aceptado en .pipelineguard-accepted.yml.",
+	} {
+		out := GenerateMarkdownWith(nil, 0, map[string]int{}, nil, opts)
+		assert.Contains(t, out, want)
+		assert.NotContains(t, out, "✅")
+		assert.NotContains(t, out, "No se encontraron hallazgos")
+
+		out = GenerateMarkdownWith(nil, 0, map[string]int{}, []string{"n"}, opts)
+		assert.Contains(t, out, strings.TrimSuffix(want, ".")+" en lo que se pudo revisar.")
+		assert.NotContains(t, out, "✅")
+	}
+}
+
+func TestGenerateMarkdownWith_NothingAcceptedAddsNothing(t *testing.T) {
+	out := GenerateMarkdownWith(nil, 0, map[string]int{}, nil, Options{})
+	assert.NotContains(t, out, "aceptad")
+	assert.Contains(t, out, "✅ No se encontraron hallazgos.")
+}

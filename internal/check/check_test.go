@@ -137,7 +137,7 @@ func TestRun_Threshold(t *testing.T) {
 
 func TestSecretItems(t *testing.T) {
 	items := secretItems([]parsers.Finding{
-		{Severity: "CRITICAL", File: "a.py", Line: 1, Rule: "github-pat", Commit: "gone", LineGone: true, Fingerprint: "gone:a.py:github-pat:1"},
+		{Tool: "gitleaks", Severity: "CRITICAL", File: "a.py", Line: 1, Rule: "github-pat", Commit: "gone", LineGone: true, Fingerprint: "gone:a.py:github-pat:1"},
 		{Severity: "CRITICAL", File: "a.py", Line: 9, Rule: "github-pat", Commit: "c2"},
 		{Severity: "CRITICAL", File: "b.py", Line: 2, Rule: "made-up-rule"},
 	})
@@ -147,7 +147,8 @@ func TestSecretItems(t *testing.T) {
 	assert.Equal(t, "Token de GitHub", committed.Title)
 	assert.Len(t, committed.Where, 2)
 	assert.Contains(t, committed.Fix[0], "Revoca la clave", "revoking always comes first")
-	assert.Contains(t, strings.Join(committed.Fix, "\n"), "gone:a.py:github-pat:1")
+	assert.Contains(t, strings.Join(committed.Fix, "\n"), "pipelineguard accept <ID> --reason")
+	assert.Equal(t, []string{"gitleaks:gone:a.py:github-pat:1"}, committed.Keys)
 
 	pending := items[1]
 	assert.Equal(t, "Posible clave (made-up-rule)", pending.Title)

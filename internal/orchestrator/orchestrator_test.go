@@ -3,12 +3,15 @@ package orchestrator
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"pipelineguard/internal/accept"
 	"pipelineguard/internal/config"
 	"pipelineguard/internal/parsers"
 	"pipelineguard/internal/policy"
@@ -466,4 +469,94 @@ func TestRunWithBase_FailOnNewWithoutABaseWarns(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, res.Warnings, 1)
 	assert.Contains(t, res.Warnings[0], "fail_on=new")
+}
+
+const acceptedGitleaksJSON = `[
+  {"Description": "a", "StartLine": 1, "File": "docs/a.md", "RuleID": "github-pat", "Commit": "c1", "Fingerprint": "c1:docs/a.md:github-pat:1"},
+  {"Description": "b", "StartLine": 2, "File": "docs/a.md", "RuleID": "github-pat", "Commit": "c1", "Fingerprint": "c1:docs/a.md:github-pat:2"}
+]`
+
+const acceptedTrivyJSON = `{"Results": [{"Target": "go.sum", "Vulnerabilities": [
+  {"VulnerabilityID": "CVE-1", "PkgName": "p", "InstalledVersion": "1.0.0", "Severity": "CRITICAL"},
+  {"VulnerabilityID": "CVE-2", "PkgName": "p", "InstalledVersion": "1.0.0", "Severity": "LOW"}]}]}`
+
+var acceptedNow = time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+
+// acceptedFile loads a file that accepts the given keys until 2027-03-21.
+func acceptedFile(t *testing.T, now time.Time, keys ...string) *accept.Set {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), accept.FileName)
+	_, err := accept.Add(path, accept.Entry{ID: "pg-1a2b3c4d", Title: "t", Reason: "falso", Until: "2027-03-21", Keys: keys}, acceptedNow)
+	require.NoError(t, err)
+	set, err := accept.Load(path, now)
+	require.NoError(t, err)
+	return set
+}
+
+func TestRunWithAccepted_HidesOnlyTheFindingsWhoseKeyIsAccepted(t *testing.T) {
+	c := cfgWith(true, true)
+	c.Enforce = true
+	acc := acceptedFile(t, acceptedNow, "gitleaks:c1:docs/a.md:github-pat:1", "trivy:go.sum:p@1.0.0:CVE-1")
+
+	res, err := RunWithAccepted(c, bytesFunc(acceptedGitleaksJSON), bytesFunc(acceptedTrivyJSON), fullRepo, "", acc)
+
+	require.NoError(t, err)
+	require.Len(t, res.Findings, 2, "the second secret and the second CVE are still reported")
+	assert.Equal(t, 2, res.Findings[0].Line)
+	assert.Equal(t, "CVE-2", res.Findings[1].Rule)
+	assert.Equal(t, 1, res.Counts["LOW"])
+	assert.Equal(t, 1, res.Counts["CRITICAL"], "only the second secret: the accepted CVE does not count")
+	assert.Contains(t, res.Markdown, "> ℹ️ 2 hallazgo(s) aceptado(s) en .pipelineguard-accepted.yml.")
+	assert.Contains(t, res.Warnings, "2 hallazgo(s) aceptado(s) en .pipelineguard-accepted.yml.")
+	assert.NotContains(t, string(res.SARIF), "CVE-1")
+}
+
+func TestRunWithAccepted_EverythingAcceptedIsNotNoFindings(t *testing.T) {
+	acc := acceptedFile(t, acceptedNow, "gitleaks:c1:docs/a.md:github-pat:1", "gitleaks:c1:docs/a.md:github-pat:2")
+
+	c := cfgWith(true, false)
+	c.Enforce = true
+	res, err := RunWithAccepted(c, bytesFunc(acceptedGitleaksJSON), mustNotCall(t), fullRepo, "", acc)
+
+	require.NoError(t, err)
+	assert.Empty(t, res.Findings)
+	assert.False(t, res.ShouldFail, "accepted findings do not fail the build")
+	assert.Contains(t, res.Markdown, "No quedaron hallazgos fuera de lo aceptado en .pipelineguard-accepted.yml.")
+	assert.NotContains(t, res.Markdown, "✅")
+}
+
+func TestRunWithAccepted_ExpiredAcceptanceIsReportedAndSaid(t *testing.T) {
+	acc := acceptedFile(t, time.Date(2027, 3, 22, 0, 0, 0, 0, time.UTC), "gitleaks:c1:docs/a.md:github-pat:1")
+
+	res, err := RunWithAccepted(cfgWith(true, false), bytesFunc(acceptedGitleaksJSON), mustNotCall(t), fullRepo, "", acc)
+
+	require.NoError(t, err)
+	assert.Len(t, res.Findings, 2)
+	line := "1 aceptación(es) de .pipelineguard-accepted.yml venció(ieron): sus hallazgos vuelven a aparecer."
+	assert.Contains(t, res.Warnings, line)
+	assert.Contains(t, res.Markdown, line)
+	assert.NotContains(t, res.Markdown, "aceptado(s)")
+}
+
+func TestRunWithAccepted_PreexistingIsClassifiedAfterAccepting(t *testing.T) {
+	acc := acceptedFile(t, acceptedNow, "gitleaks:c1:docs/a.md:github-pat:1")
+	repo := fakeRepo{prCommits: map[string]bool{}}
+
+	res, err := RunWithAccepted(cfgWith(true, false), bytesFunc(acceptedGitleaksJSON), mustNotCall(t), repo, "main", acc)
+
+	require.NoError(t, err)
+	require.Len(t, res.Findings, 1)
+	assert.True(t, res.Findings[0].Preexisting)
+}
+
+func TestRunWithBase_WithoutAcceptedFileNothingChanges(t *testing.T) {
+	plain, err := RunWithBase(cfgWith(true, true), bytesFunc(acceptedGitleaksJSON), bytesFunc(acceptedTrivyJSON), fullRepo, "")
+	require.NoError(t, err)
+	withNil, err := RunWithAccepted(cfgWith(true, true), bytesFunc(acceptedGitleaksJSON), bytesFunc(acceptedTrivyJSON), fullRepo, "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, plain, withNil)
+	assert.NotContains(t, plain.Markdown, "aceptad")
+	for _, w := range plain.Warnings {
+		assert.NotContains(t, w, "aceptad")
+	}
 }

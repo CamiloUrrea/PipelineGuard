@@ -179,7 +179,7 @@ func TestBrowser_FindsAKeyInCodeAndEnvFiles(t *testing.T) {
 	assert.Contains(t, item.Fix[0], "revócala")
 	assert.Contains(t, item.Fix[1], "`OPENAI_API_KEY`")
 	assert.Contains(t, item.Fix[2], "mueve también esa llamada")
-	assert.Contains(t, item.Fix[3], "ignore_paths")
+	assert.Contains(t, item.Fix[3], "pipelineguard accept "+item.ID)
 	assert.NotContains(t, res.Clean, areaBrowser)
 
 	for _, out := range []string{Text(res), ForAgent(res)} {

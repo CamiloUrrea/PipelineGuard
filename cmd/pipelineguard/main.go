@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"pipelineguard/internal/accept"
 	"pipelineguard/internal/config"
 	"pipelineguard/internal/gitrepo"
 	"pipelineguard/internal/orchestrator"
@@ -99,9 +101,14 @@ func runApp(
 const baseRefEnv = "GITHUB_BASE_REF"
 
 // realOrchestrator wraps orchestrator.RunWithBase with the real scanners and
-// repository. The base branch is read here, not in the orchestrator.
+// repository. The base branch is read here, not in the orchestrator, and so is
+// the accepted-findings file, which lives in the working directory.
 func realOrchestrator(cfg config.Config) (orchestrator.Result, error) {
-	return orchestrator.RunWithBase(cfg, scanners.RunGitleaks, scanners.RunTrivy, new(gitrepo.Repo), os.Getenv(baseRefEnv))
+	acc, err := accept.Load(accept.FileName, time.Now())
+	if err != nil {
+		return orchestrator.Result{}, err
+	}
+	return orchestrator.RunWithAccepted(cfg, scanners.RunGitleaks, scanners.RunTrivy, new(gitrepo.Repo), os.Getenv(baseRefEnv), acc)
 }
 
 func newRootCmd() *cobra.Command {
@@ -131,7 +138,7 @@ func newRootCmd() *cobra.Command {
 
 	// Without this, adding a subcommand would also add `completion`.
 	cmd.CompletionOptions.DisableDefaultCmd = true
-	cmd.AddCommand(newCheckCmd(), newInitCmd(), newPrePushCmd())
+	cmd.AddCommand(newCheckCmd(), newAcceptCmd(), newInitCmd(), newPrePushCmd())
 
 	return cmd
 }
