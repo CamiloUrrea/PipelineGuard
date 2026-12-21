@@ -39,6 +39,9 @@ var providers = []provider{
 		note: "Si es la clave `anon` de Supabase, es pública por diseño: no hace falta revocarla, pero comprueba que tus tablas tengan RLS. La `service_role` nunca debe publicarse."},
 }
 
+// SecretItems explains secrets the same way `check` does, for other commands.
+func SecretItems(findings []parsers.Finding) []Item { return secretItems(findings) }
+
 // secretItems groups secrets by file and kind: the same line edited in ten
 // commits is one problem, not ten.
 func secretItems(findings []parsers.Finding) []Item {

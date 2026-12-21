@@ -82,6 +82,15 @@ Busca claves en el historial, en los cambios sin commit y en los archivos nuevos
 
 Más detalles en [`docs/check.md`](docs/check.md). Si algo sobra, falta o no se entiende, [abre un issue](https://github.com/CamiloUrrea/PipelineGuard/issues). No pegues claves reales.
 
+### Revisar cada `git push` (desde v1.3.0)
+
+```sh
+pipelineguard init          # crea .pipelineguard.yml con los valores por defecto
+pipelineguard init --hook   # además, revisa cada git push
+```
+
+El hook mira **solo las claves nuevas** de lo que vas a publicar, sin trivy ni el historial completo, así que es rápido. Si encuentra una, detiene el push y te dice qué hacer; para saltarlo una vez: `git push --no-verify`. Se quita con `pipelineguard init --remove-hook`. Cada clon tiene su propio hook, y no sustituye a la revisión completa de `pipelineguard check`. Detalles en [`docs/init.md`](docs/init.md).
+
 ## Configuración (opcional)
 
 Crea un `.pipelineguard.yml` en la raíz de tu repo para ajustar el comportamiento:

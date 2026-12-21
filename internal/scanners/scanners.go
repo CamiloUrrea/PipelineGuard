@@ -59,6 +59,22 @@ func RunGitleaksWorktree(indexFile string) ([]byte, error) {
 	return runGitleaks(gitleaksDiffArgs(), "GIT_INDEX_FILE="+indexFile)
 }
 
+// RunGitleaksLog scans only the commits `git log <logOpts>` lists, e.g. the ones
+// a push adds. logOpts must hold nothing but hex object ids and `^` exclusions:
+// gitleaks splits it on spaces. It must run at the repository root.
+func RunGitleaksLog(logOpts string) ([]byte, error) {
+	return runGitleaks(func(reportPath string) []string {
+		return []string{
+			"git",
+			"--log-opts=" + logOpts,
+			"--redact",
+			"--report-format", "json",
+			"--report-path", reportPath,
+			"--no-banner",
+		}
+	})
+}
+
 func runGitleaks(buildArgs func(reportPath string) []string, env ...string) ([]byte, error) {
 	return runScanner(scannerRun{
 		name:        "gitleaks",
