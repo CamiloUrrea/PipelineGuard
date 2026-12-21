@@ -21,9 +21,23 @@ import (
 // is a real child process on every OS — no shell, no `sleep` binary needed.
 const fakeScannerEnv = "PIPELINEGUARD_FAKE_SCANNER_SLEEP"
 
+// fakeStderrEnv, when set, turns the test binary into a fake scanner that writes
+// an empty report (`[]`), logs the variable's value to stderr and exits 0, like
+// gitleaks does when git fails.
+const fakeStderrEnv = "PIPELINEGUARD_FAKE_SCANNER_STDERR"
+
 func TestMain(m *testing.M) {
 	if d, err := time.ParseDuration(os.Getenv(fakeScannerEnv)); err == nil {
 		time.Sleep(d)
+		os.Exit(0)
+	}
+	if msg := os.Getenv(fakeStderrEnv); msg != "" {
+		for i, arg := range os.Args {
+			if arg == "--report-path" {
+				_ = os.WriteFile(os.Args[i+1], []byte("[]\n"), 0o600)
+			}
+		}
+		fmt.Fprintln(os.Stderr, msg)
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -159,7 +173,7 @@ func TestRunTrivy_Timeout(t *testing.T) {
 
 func TestGitleaksArgs(t *testing.T) {
 	assert.Equal(t,
-		[]string{"detect", "--report-format", "json", "--report-path", "/tmp/r.json", "--no-banner"},
+		[]string{"detect", "--redact", "--report-format", "json", "--report-path", "/tmp/r.json", "--no-banner"},
 		gitleaksArgs("/tmp/r.json"))
 }
 
@@ -168,4 +182,23 @@ func TestTrivyArgs_VulnScannerOnly(t *testing.T) {
 	assert.Equal(t,
 		[]string{"fs", "--scanners", "vuln", "--format", "json", "--output", "/tmp/r.json", "."},
 		trivyArgs("/tmp/r.json"))
+}
+
+func TestRunGitleaks_GitFailureIsNotZeroFindings(t *testing.T) {
+	self, err := os.Executable()
+	require.NoError(t, err)
+	restore := gitleaksBinary
+	gitleaksBinary = self
+	t.Cleanup(func() { gitleaksBinary = restore })
+
+	t.Setenv(fakeStderrEnv, "ERR [git] fatal: not a git repository\nERR error=\"stderr is not empty\"")
+	out, err := RunGitleaks()
+	require.Error(t, err, "exit 0 and an empty report, but git failed")
+	assert.Nil(t, out)
+	assert.Contains(t, err.Error(), "not a git repository", "the user needs git's own message")
+
+	t.Setenv(fakeStderrEnv, "INF no leaks found")
+	out, err = RunGitleaks()
+	require.NoError(t, err, "ordinary logs are not a failure")
+	assert.JSONEq(t, "[]", string(out))
 }

@@ -2,11 +2,9 @@
 // orchestrator.ScannerFunc: they locate the gitleaks / trivy binary on PATH,
 // run it against the current directory, and return the raw JSON report bytes.
 //
-// IMPORTANT: the "happy path" — a real binary running and producing a valid
-// report — is NOT covered by unit tests in this package. That needs the
-// binaries installed and is verified manually, not in CI yet. What the tests do
-// cover is binary-not-found handling and the isExecutionFailure decision (see
-// scanners_test.go and docs/scanners.md).
+// The unit tests of this package never run the real binaries. That is covered by
+// the integration tests in cmd/pipelineguard (build tag "integration"), which
+// need gitleaks and trivy installed and run in their own CI job.
 package scanners
 
 import (
@@ -39,8 +37,9 @@ const scanWaitDelay = 5 * time.Second
 // RunGitleaks runs gitleaks against the current directory and returns the raw
 // JSON report bytes. It satisfies orchestrator.ScannerFunc.
 //
-// Command: `gitleaks detect --report-format json --report-path <tmp> --no-banner`
-// (matches docs/parsers.md). gitleaks exits non-zero simply because it found
+// Command: `gitleaks detect --redact --report-format json --report-path <tmp>
+// --no-banner` (matches docs/parsers.md). `--redact` keeps the secret itself out
+// of the temp report: PipelineGuard never needs its value. gitleaks exits non-zero simply because it found
 // leaks, so a non-zero exit with a populated report file is treated as success —
 // see isExecutionFailure.
 func RunGitleaks() ([]byte, error) {
@@ -49,13 +48,30 @@ func RunGitleaks() ([]byte, error) {
 		gitleaksBinary,
 		"https://github.com/gitleaks/gitleaks",
 		gitleaksArgs,
+		gitleaksGitFailure,
 	)
+}
+
+// gitleaksGitFailureMarker is the error gitleaks logs when the git process it
+// reads from wrote to stderr.
+const gitleaksGitFailureMarker = "stderr is not empty"
+
+// gitleaksGitFailure detects a scan cut short because git failed. gitleaks
+// (checked with 8.30.1) only logs that error: it still writes a valid report,
+// `[]` if nothing was read yet, and exits 0. Trusting it would turn "could not
+// read the repository" into "0 findings".
+func gitleaksGitFailure(stderr string) error {
+	if strings.Contains(stderr, gitleaksGitFailureMarker) {
+		return errors.New("git no pudo leer el repositorio, así que el escaneo quedó incompleto")
+	}
+	return nil
 }
 
 // gitleaksArgs builds the gitleaks command-line arguments for reportPath.
 func gitleaksArgs(reportPath string) []string {
 	return []string{
 		"detect",
+		"--redact",
 		"--report-format", "json",
 		"--report-path", reportPath,
 		"--no-banner",
@@ -77,6 +93,7 @@ func RunTrivy() ([]byte, error) {
 		trivyBinary,
 		"https://github.com/aquasecurity/trivy",
 		trivyArgs,
+		nil,
 	)
 }
 
@@ -94,8 +111,13 @@ func trivyArgs(reportPath string) []string {
 // runScanner is the shared body of RunGitleaks/RunTrivy: locate the binary, give
 // the scanner a temp file to write its JSON report to, run it, and use
 // isExecutionFailure to decide whether a non-zero exit was a real failure or
-// just "findings were found".
-func runScanner(name, binary, installURL string, buildArgs func(reportPath string) []string) ([]byte, error) {
+// just "findings were found". checkStderr, when not nil, can still reject a run
+// that looks successful, for scanners that only log some failures.
+func runScanner(
+	name, binary, installURL string,
+	buildArgs func(reportPath string) []string,
+	checkStderr func(stderr string) error,
+) ([]byte, error) {
 	if _, err := exec.LookPath(binary); err != nil {
 		return nil, fmt.Errorf("%s no encontrado en PATH: instálalo desde %s", name, installURL)
 	}
@@ -136,6 +158,13 @@ func runScanner(name, binary, installURL string, buildArgs func(reportPath strin
 	if isExecutionFailure(runErr, hasContent) {
 		return nil, fmt.Errorf("running %s failed: %w (stderr: %s)",
 			name, runErr, strings.TrimSpace(stderr.String()))
+	}
+
+	if checkStderr != nil {
+		if err := checkStderr(stderr.String()); err != nil {
+			return nil, fmt.Errorf("running %s failed: %w (stderr: %s)",
+				name, err, strings.TrimSpace(stderr.String()))
+		}
 	}
 
 	if readErr != nil {
