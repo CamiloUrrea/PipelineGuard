@@ -65,7 +65,7 @@ El binario **sigue a la versión de la Action**: con `@v1` se instala el último
 
 ## Revisar en tu equipo antes de publicar
 
-Disponible desde `v1.2.0`. Necesitas git, [gitleaks](https://github.com/gitleaks/gitleaks#installing) y [trivy](https://trivy.dev/latest/getting-started/installation/) instalados.
+Disponible desde `v1.2.0`. Necesitas git, [gitleaks](https://github.com/gitleaks/gitleaks#installing) y [trivy](https://trivy.dev/docs/latest/getting-started/installation/) instalados.
 
 1. Descarga el archivo para tu sistema desde [Releases](https://github.com/CamiloUrrea/PipelineGuard/releases/latest), descomprímelo y pon `pipelineguard` en una carpeta de tu `PATH`. También puedes clonar este repositorio y compilarlo con `go build ./cmd/pipelineguard`.
 2. Ejecuta esto dentro de tu proyecto:
