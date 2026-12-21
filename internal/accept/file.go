@@ -215,7 +215,7 @@ func entryOf(item *yaml.Node) (Entry, error) {
 	}
 	for _, k := range e.Keys {
 		if !validKey(k) {
-			return Entry{}, fmt.Errorf("la clave %q no empieza por gitleaks:, trivy:, file: ni browser:", oneLine(k))
+			return Entry{}, fmt.Errorf("la clave %q no tiene un prefijo válido (gitleaks:, trivy:, file: o browser:)", oneLine(k))
 		}
 	}
 	return e, nil
