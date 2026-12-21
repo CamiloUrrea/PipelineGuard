@@ -55,7 +55,7 @@ jobs:
 
 > **Nota sobre el instalador de trivy:** el script `install.sh` se descarga desde la rama `main` de trivy, no desde un release fijo (la versión `v0.72.0` sí queda fijada). Para máxima seguridad, descarga el binario del [release de trivy](https://github.com/aquasecurity/trivy/releases) y verifica su checksum.
 
-> **`fetch-depth: 0` es importante.** Por defecto, `actions/checkout` descarga solo el último commit. Una clave que se subió y luego se borró sigue en el historial, pero gitleaks no puede verla. Si copiaste una versión anterior de este ejemplo, agrega esas dos líneas. Desde `v1.1.1`, PipelineGuard avisa en el reporte cuando el clon es superficial. Con el historial completo también aparecen claves antiguas y de otras ramas. Desde `v1.2.0`, en un Pull Request el reporte las separa: `### En este PR` (lo nuevo y las dependencias) y `### Claves que ya estaban en el historial`. Por defecto (`fail_on: all`) todas pueden bloquear el PR con `enforce: true`; con `fail_on: new` solo bloquean las nuevas. Las antiguas **no se arreglan solas**: siguen expuestas, así que, si alguna es real, **revócala primero**: borrarla del código no basta. La separación solo ocurre en eventos `pull_request` (donde GitHub define `GITHUB_BASE_REF`) y no se aplica a trivy.
+> **`fetch-depth: 0` es importante.** Por defecto, `actions/checkout` descarga solo el último commit. Una clave que se subió y luego se borró sigue en el historial, pero gitleaks no puede verla. Si copiaste una versión anterior de este ejemplo, agrega esas dos líneas. Desde `v1.1.1`, PipelineGuard avisa en el reporte cuando el clon es superficial. Con el historial completo también aparecen claves antiguas y de otras ramas. Desde `v1.2.0` (todavía sin publicar), en un Pull Request el reporte las separa: `### En este PR` (lo nuevo y las dependencias) y `### Claves que ya estaban en el historial`. Por defecto (`fail_on: all`) todas pueden bloquear el PR con `enforce: true`; con `fail_on: new` solo bloquean las nuevas. Las antiguas **no se arreglan solas**: siguen expuestas, así que, si alguna es real, **revócala primero**: borrarla del código no basta. La separación solo ocurre en eventos `pull_request` (donde GitHub define `GITHUB_BASE_REF`) y no se aplica a trivy.
 
 Con eso, sin `.pipelineguard.yml`, corre con la configuración por defecto: ambos escáneres activos y modo informativo (los hallazgos no fallan el build).
 
@@ -91,7 +91,7 @@ scanners:
 
 enforce: true              # si es true, falla el build al superar fail_threshold
 fail_threshold: CRITICAL   # CRITICAL | HIGH | MEDIUM
-fail_on: new               # all (default) | new: en un PR, las claves que ya estaban en el historial no hacen fallar el build (siguen en el reporte)
+fail_on: new               # desde v1.2.0. all (default) | new: en un PR, las claves antiguas no hacen fallar el build (siguen en el reporte)
 
 severity_weights:
   CRITICAL: 10

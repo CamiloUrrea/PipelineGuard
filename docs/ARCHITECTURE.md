@@ -80,6 +80,7 @@ pipelineguard/
 │   ├── report/              # generación de Markdown (con truncado para el límite de GitHub) y SARIF
 │   ├── orchestrator/        # une todo: escáneres → parsers → scoring → report → policy
 │   ├── check/               # revisión local: áreas, explicación de cada problema y salida
+│   ├── ignore/              # reglas de ignore_paths (subconjunto de .gitignore)
 │   ├── gitrepo/             # consultas a git: clon superficial, línea actual de un hallazgo
 │   └── scanners/            # ejecución real de gitleaks/trivy (os/exec + timeout)
 ├── action/
