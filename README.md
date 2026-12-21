@@ -55,7 +55,7 @@ jobs:
 
 > **Nota sobre el instalador de trivy:** el script `install.sh` se descarga desde la rama `main` de trivy, no desde un release fijo (la versión `v0.72.0` sí queda fijada). Para máxima seguridad, descarga el binario del [release de trivy](https://github.com/aquasecurity/trivy/releases) y verifica su checksum.
 
-> **`fetch-depth: 0` es importante.** Por defecto, `actions/checkout` descarga solo el último commit. Una clave que se subió y luego se borró sigue en el historial, pero gitleaks no puede verla. Si copiaste una versión anterior de este ejemplo, agrega esas dos líneas. Desde `v1.1.1`, PipelineGuard avisa en el reporte cuando el clon es superficial. Con el historial completo también aparecen claves antiguas y de otras ramas. Desde `v1.2.0` (todavía sin publicar), en un Pull Request el reporte las separa: `### En este PR` (lo nuevo y las dependencias) y `### Claves que ya estaban en el historial`. Por defecto (`fail_on: all`) todas pueden bloquear el PR con `enforce: true`; con `fail_on: new` solo bloquean las nuevas. Las antiguas **no se arreglan solas**: siguen expuestas, así que, si alguna es real, **revócala primero**: borrarla del código no basta. La separación solo ocurre en eventos `pull_request` (donde GitHub define `GITHUB_BASE_REF`) y no se aplica a trivy.
+> **`fetch-depth: 0` es importante.** Por defecto, `actions/checkout` descarga solo el último commit. Una clave que se subió y luego se borró sigue en el historial, pero gitleaks no puede verla. Si copiaste una versión anterior de este ejemplo, agrega esas dos líneas. Desde `v1.1.1`, PipelineGuard avisa en el reporte cuando el clon es superficial. Con el historial completo también aparecen claves antiguas y de otras ramas. Desde `v1.2.0`, en un Pull Request el reporte las separa: `### En este PR` (lo nuevo y las dependencias) y `### Claves que ya estaban en el historial`. Por defecto (`fail_on: all`) todas pueden bloquear el PR con `enforce: true`; con `fail_on: new` solo bloquean las nuevas. Las antiguas **no se arreglan solas**: siguen expuestas, así que, si alguna es real, **revócala primero**: borrarla del código no basta. La separación solo ocurre en eventos `pull_request` (donde GitHub define `GITHUB_BASE_REF`) y no se aplica a trivy.
 
 Con eso, sin `.pipelineguard.yml`, corre con la configuración por defecto: ambos escáneres activos y modo informativo (los hallazgos no fallan el build).
 
@@ -65,9 +65,10 @@ El binario **sigue a la versión de la Action**: con `@v1` se instala el último
 
 ## Revisar en tu equipo antes de publicar
 
-> Disponible a partir de `v1.2.0`, todavía sin publicar. Para probarlo ahora, compila el proyecto con `go build ./cmd/pipelineguard`.
+Disponible desde `v1.2.0`. Necesitas git, [gitleaks](https://github.com/gitleaks/gitleaks#installing) y [trivy](https://trivy.dev/latest/getting-started/installation/) instalados.
 
-Con gitleaks y trivy instalados, ejecuta esto dentro de tu proyecto:
+1. Descarga el archivo para tu sistema desde [Releases](https://github.com/CamiloUrrea/PipelineGuard/releases/latest), descomprímelo y pon `pipelineguard` en una carpeta de tu `PATH`. También puedes clonar este repositorio y compilarlo con `go build ./cmd/pipelineguard`.
+2. Ejecuta esto dentro de tu proyecto:
 
 ```sh
 pipelineguard check
@@ -78,7 +79,7 @@ Busca claves en el historial, en los cambios sin commit y en los archivos nuevos
 - `--for-agent` genera instrucciones para pegar en tu agente de código, sin el valor de ninguna clave.
 - `--offline` evita que trivy descargue su base de vulnerabilidades. Tu código nunca sale de tu equipo.
 
-Más detalles en [`docs/check.md`](docs/check.md).
+Más detalles en [`docs/check.md`](docs/check.md). Si algo sobra, falta o no se entiende, [abre un issue](https://github.com/CamiloUrrea/PipelineGuard/issues). No pegues claves reales.
 
 ## Configuración (opcional)
 
@@ -121,7 +122,7 @@ Este README cubre lo esencial para usarlo. Para el diseño interno, decisiones d
 
 ## Estado del proyecto
 
-- **Versión estable publicada: `v1.1.1`.** El tag flotante `v1` apunta a ella.
+- **Versión estable publicada: `v1.2.0`.** El tag flotante `v1` apunta a ella.
 - **Validado** en ejecuciones reales de GitHub Actions (runner `ubuntu-24.04`):
   - Con `@v1`, `install.sh` resuelve `v1` a `v1.1.0`, descarga `pipelineguard_1.1.0_linux_amd64.tar.gz` y verifica su checksum.
   - Con la Action fijada a un tag completo (p. ej. `@v1.1.0-rc.1`) y sin input `version:`, se instala el binario de ese tag (`github.action_ref`).
