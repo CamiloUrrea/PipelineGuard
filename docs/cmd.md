@@ -4,6 +4,9 @@
 flujo de la Action de principio a fin, y es lo que describe este documento. El
 subcomando `check`, para uso local, está en `docs/check.md`. `init` y el comando
 oculto `pre-push` (el hook que revisa cada `git push`) están en `docs/init.md`.
+`accept` (aceptar un hallazgo con motivo y fecha) está en `docs/accept.md`; el comando
+raíz lee `.pipelineguard-accepted.yml` del directorio de trabajo y, si es inválido,
+sale con `2`.
 
 ## Flujo
 

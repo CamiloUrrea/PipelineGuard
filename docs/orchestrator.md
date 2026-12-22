@@ -68,6 +68,27 @@ Markdown**, porque indica que algo no se pudo revisar (ver "El repositorio git")
 el de `ignore_paths` también, como `> ℹ️ Se ignoraron N hallazgo(s) por
 ignore_paths.`
 
+### Hallazgos aceptados (`RunWithAccepted`, v1.3.0)
+
+`RunWithBase` es `RunWithAccepted(..., nil)`. `RunWithAccepted(cfg, runGitleaks,
+runTrivy, repo, base, acc *accept.Set)` recibe el archivo de aceptados ya cargado:
+el orquestador **no lee archivos** (`cmd/pipelineguard` lo carga del directorio de
+trabajo). Cada hallazgo de gitleaks y de trivy cuya clave (`accept.KeyFor`) está
+aceptada y vigente se descarta, uno por uno, después de `ignore_paths` y antes de
+clasificar claves nuevas y antiguas, del risk score, de la política, del Markdown
+y del SARIF. Se cuentan:
+
+- `Result.Warnings` agrega `N hallazgo(s) aceptado(s) en
+  .pipelineguard-accepted.yml.` y, si alguna aceptación venció y sus hallazgos
+  volvieron, `N aceptación(es) de .pipelineguard-accepted.yml venció(ieron): sus
+  hallazgos vuelven a aparecer.`
+- El Markdown trae las mismas líneas (`report.Options.Accepted` y
+  `AcceptedExpired`). Si solo quedaron hallazgos aceptados no dice "✅ No se
+  encontraron hallazgos".
+
+Un archivo inválido no llega aquí: `cmd/pipelineguard` falla con código `2` antes.
+Sin archivo, nada cambia. Ver `docs/accept.md`.
+
 ## Flujo de `Run`
 
 1. **gitleaks** — si `cfg.Scanners.Gitleaks` es `true`:

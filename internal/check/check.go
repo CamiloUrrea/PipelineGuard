@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
+	"pipelineguard/internal/accept"
 	"pipelineguard/internal/config"
 	"pipelineguard/internal/ignore"
 	"pipelineguard/internal/parsers"
@@ -49,6 +51,12 @@ type Item struct {
 	Why   string
 	// Fix is the ordered list of steps to solve it.
 	Fix []string
+	// Keys identify, one by one, the findings behind the item (see
+	// accept.KeyFor). They never hold a secret.
+	Keys []string
+	// ID is what `pipelineguard accept` takes. Empty when no finding has a key,
+	// which means the item cannot be accepted.
+	ID string
 }
 
 // Gap is something that was not reviewed.
@@ -74,6 +82,13 @@ type Result struct {
 	// dependency gaps). An area whose only findings were ignored is neither
 	// clean nor listed, so this number is the only trace of them.
 	Ignored int
+	// Accepted counts the findings that .pipelineguard-accepted.yml hid. As with
+	// Ignored, an area whose only findings were accepted is neither clean nor
+	// listed.
+	Accepted int
+	// AcceptedExpired counts the expired acceptances whose findings are shown
+	// again.
+	AcceptedExpired int
 }
 
 // Failed reports whether some step that should have run did not.
@@ -102,6 +117,15 @@ const disabledReason = "está desactivado en la configuración"
 // Whatever cfg.IgnorePaths matches is left out of every area (secrets, sensitive
 // files, dependencies and dependency gaps) and counted in Result.Ignored.
 func Run(cfg config.Config, repo Repo, sc Scanners) Result {
+	return RunWithAccepted(cfg, repo, sc, nil)
+}
+
+// RunWithAccepted is Run for a project with accepted findings. Each finding is
+// hidden only if its own key is accepted and not expired, and that happens
+// before the findings are grouped into items, scored or compared to the
+// threshold: an item with some accepted findings keeps showing the rest. Hidden
+// findings are counted in Result.Accepted. A nil acc accepts nothing.
+func RunWithAccepted(cfg config.Config, repo Repo, sc Scanners, acc *accept.Set) Result {
 	var res Result
 	var items []Item
 
@@ -116,23 +140,27 @@ func Run(cfg config.Config, repo Repo, sc Scanners) Result {
 	tracked, untracked, repoErr := repo.Files()
 
 	// area records the outcome of one area: a gap, a clean area or its items.
-	// hidden is how many of its findings ignore_paths removed: an area that only
-	// had those is not "clean".
-	area := func(name string, found []Item, hidden int, err error) {
+	// hidden is how many of its findings ignore_paths removed and accepted how
+	// many were accepted: an area that only had those is not "clean".
+	area := func(name string, found []Item, hidden, accepted int, err error) {
 		res.Ignored += hidden
+		res.Accepted += accepted
 		switch {
 		case err != nil:
 			res.Gaps = append(res.Gaps, Gap{What: name, Why: reason(err), Failed: true})
-		case len(found) == 0 && hidden == 0:
+		case len(found) == 0 && hidden == 0 && accepted == 0:
 			res.Clean = append(res.Clean, name)
 		}
 		items = append(items, found...)
 	}
-	// sensitive lists the sensitive files that ignore_paths does not hide.
-	sensitive := func() ([]Item, int) {
+	// sensitive lists the sensitive files that neither ignore_paths nor an
+	// acceptance hides.
+	sensitive := func() (items []Item, hidden, accepted int) {
 		keptTracked, n1 := dropIgnoredFiles(tracked, ignored)
 		keptUntracked, n2 := dropIgnoredFiles(untracked, ignored)
-		return sensitiveFiles(keptTracked, keptUntracked), n1 + n2
+		keptTracked, a1 := dropAcceptedFiles(keptTracked, acc)
+		keptUntracked, a2 := dropAcceptedFiles(keptUntracked, acc)
+		return sensitiveFiles(keptTracked, keptUntracked), n1 + n2, a1 + a2
 	}
 
 	switch {
@@ -146,11 +174,12 @@ func Run(cfg config.Config, repo Repo, sc Scanners) Result {
 	case !cfg.Scanners.Gitleaks:
 		res.Gaps = append(res.Gaps, Gap{What: areaHistory, Why: "gitleaks " + disabledReason},
 			Gap{What: areaPending, Why: "gitleaks " + disabledReason})
-		found, hidden := sensitive()
-		area(areaFiles, found, hidden, nil)
+		found, hidden, accepted := sensitive()
+		area(areaFiles, found, hidden, accepted, nil)
 	default:
 		history, shallow, err := scanHistory(repo, sc)
 		history, hiddenHistory := dropIgnored(history, ignored)
+		history, acceptedHistory := dropAccepted(history, acc)
 		if err == nil && shallow {
 			res.Gaps = append(res.Gaps, Gap{
 				What: "Parte del historial de git",
@@ -158,16 +187,18 @@ func Run(cfg config.Config, repo Repo, sc Scanners) Result {
 			})
 			// The part that was read is not worth a "clean" line of its own.
 			res.Ignored += hiddenHistory
+			res.Accepted += acceptedHistory
 			items = append(items, secretItems(history)...)
 		} else {
-			area(areaHistory, secretItems(history), hiddenHistory, err)
+			area(areaHistory, secretItems(history), hiddenHistory, acceptedHistory, err)
 		}
 
 		pending, err := scanPending(repo, sc)
 		pending, hiddenPending := dropIgnored(pending, ignored)
-		area(areaPending, secretItems(pending), hiddenPending, err)
-		found, hidden := sensitive()
-		area(areaFiles, found, hidden, nil)
+		pending, acceptedPending := dropAccepted(pending, acc)
+		area(areaPending, secretItems(pending), hiddenPending, acceptedPending, err)
+		found, hidden, accepted := sensitive()
+		area(areaFiles, found, hidden, accepted, nil)
 	}
 
 	if !cfg.Scanners.Trivy {
@@ -175,6 +206,7 @@ func Run(cfg config.Config, repo Repo, sc Scanners) Result {
 	} else {
 		deps, err := scan(sc.Trivy, parsers.ParseTrivy)
 		deps, hiddenDeps := dropIgnored(deps, ignored)
+		deps, acceptedDeps := dropAccepted(deps, acc)
 		var gaps []Gap
 		switch {
 		case err != nil: // the failure itself is the gap
@@ -187,24 +219,41 @@ func Run(cfg config.Config, repo Repo, sc Scanners) Result {
 		}
 		// With gaps, "nothing found" is not the same as "nothing there".
 		if err != nil || len(deps) > 0 || len(gaps) == 0 {
-			area(areaDeps, dependencyItems(deps), hiddenDeps, err)
+			area(areaDeps, dependencyItems(deps), hiddenDeps, acceptedDeps, err)
 		} else {
 			res.Ignored += hiddenDeps
+			res.Accepted += acceptedDeps
 		}
 		res.Gaps = append(res.Gaps, gaps...)
 	}
 
 	// A repo.Files failure is already a gap above: there is nothing to read.
 	if repoErr == nil {
-		browser := browserSecrets(slices.Concat(tracked, untracked), ignored, sc.ReadFile)
+		browser := browserSecretsAccepting(slices.Concat(tracked, untracked), ignored, acc, sc.ReadFile)
 		res.Gaps = append(res.Gaps, browser.gaps...)
 		if browser.examined > 0 && len(browser.gaps) == 0 {
-			area(areaBrowser, browser.items, browser.hidden, nil)
+			area(areaBrowser, browser.items, browser.hidden, browser.accepted, nil)
 		} else {
 			res.Ignored += browser.hidden
+			res.Accepted += browser.accepted
 			items = append(items, browser.items...)
 		}
 	}
+
+	// IDs are the same on every run for the same findings; they only grow when
+	// two different items of this run would share them.
+	keySets := make([][]string, len(items))
+	for i, item := range items {
+		keySets[i] = item.Keys
+	}
+	for i, id := range accept.IDs(keySets) {
+		items[i].ID = id
+		// The advice is written before the ID is known.
+		for j, step := range items[i].Fix {
+			items[i].Fix[j] = strings.ReplaceAll(step, idPlaceholder, id)
+		}
+	}
+	res.AcceptedExpired = acc.Expired()
 
 	threshold := parsers.SeverityRank(cfg.FailThreshold)
 	for _, item := range items {
@@ -229,6 +278,34 @@ func dropIgnored(findings []parsers.Finding, ignored ignore.Matcher) ([]parsers.
 		}
 	}
 	return kept, len(findings) - len(kept)
+}
+
+// dropAccepted returns the findings whose key is not accepted, and how many it
+// removed. A finding without a key is always kept.
+func dropAccepted(findings []parsers.Finding, acc *accept.Set) ([]parsers.Finding, int) {
+	var kept []parsers.Finding
+	for _, f := range findings {
+		if !acc.Hide(accept.KeyFor(f)) {
+			kept = append(kept, f)
+		}
+	}
+	return kept, len(findings) - len(kept)
+}
+
+// dropAcceptedFiles is dropAccepted for file names. Like dropIgnoredFiles it
+// only counts the files that would have been reported.
+func dropAcceptedFiles(files []string, acc *accept.Set) (kept []string, hidden int) {
+	for _, f := range files {
+		switch {
+		case !isSensitive(f):
+			kept = append(kept, f)
+		case acc.Hide(accept.FileKey(f)):
+			hidden++
+		default:
+			kept = append(kept, f)
+		}
+	}
+	return kept, hidden
 }
 
 // dropIgnoredFiles is dropIgnored for file names. It only counts the files that

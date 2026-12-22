@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"pipelineguard/internal/accept"
 	"pipelineguard/internal/parsers"
 )
 
@@ -75,6 +76,12 @@ type Options struct {
 	// IgnoredByPath is how many findings ignore_paths removed before the report.
 	// When positive, the report says so: they are not "no findings".
 	IgnoredByPath int
+	// Accepted is how many findings .pipelineguard-accepted.yml hid. Like
+	// IgnoredByPath, it is stated in the report and never reads as "no findings".
+	Accepted int
+	// AcceptedExpired is how many acceptances expired: their findings are in the
+	// report again.
+	AcceptedExpired int
 }
 
 // GenerateMarkdown builds the PR-comment Markdown report with no extra options.
@@ -92,9 +99,14 @@ func GenerateMarkdown(findings []parsers.Finding, score int, countsBySeverity ma
 //     reviewed must be seen before the results.
 //   - If opts.IgnoredByPath > 0: a line saying how many findings ignore_paths
 //     hid, below the coverage notices.
+//   - If opts.Accepted > 0: a line saying how many findings were accepted in
+//     .pipelineguard-accepted.yml, next to the ignore_paths one; and, if
+//     opts.AcceptedExpired > 0, one saying acceptances expired.
 //   - If findings is empty: a short "no findings" line (no empty table), which
 //     claims nothing beyond what was reviewed when there are coverage notices,
-//     and nothing beyond what ignore_paths left in view when it hid findings.
+//     and nothing beyond what ignore_paths and the acceptances left in view when
+//     they hid findings. The plain "✅ No se encontraron hallazgos." is only for
+//     a report where nothing was hidden.
 //   - Otherwise: a detail table sorted by severity (severityDisplayOrder) and,
 //     within a severity, by file name. Every text cell goes through
 //     escapeTableCell so a "|" inside a finding cannot break the table.
@@ -114,6 +126,13 @@ func GenerateMarkdownWith(findings []parsers.Finding, score int, countsBySeverit
 		fmt.Fprintf(&b, "\n> ℹ️ Se ignoraron %d hallazgo(s) por ignore_paths.\n", opts.IgnoredByPath)
 	}
 
+	if line := accept.AcceptedLine(opts.Accepted); line != "" {
+		fmt.Fprintf(&b, "\n> ℹ️ %s\n", line)
+	}
+	if line := accept.ExpiredLine(opts.AcceptedExpired); line != "" {
+		fmt.Fprintf(&b, "\n> ℹ️ %s\n", line)
+	}
+
 	if len(countsBySeverity) > 0 {
 		b.WriteString("\n| Severidad | Hallazgos |\n")
 		b.WriteString("|---|---|\n")
@@ -126,6 +145,17 @@ func GenerateMarkdownWith(findings []parsers.Finding, score int, countsBySeverit
 
 	if len(findings) == 0 {
 		switch {
+		case opts.Accepted > 0:
+			outside := "lo aceptado en " + accept.FileName
+			if opts.IgnoredByPath > 0 {
+				outside = "ignore_paths ni de " + outside
+			}
+			if len(coverageNotices) > 0 {
+				fmt.Fprintf(&b, "\nNo quedaron hallazgos fuera de %s en lo que se pudo revisar.\n", outside)
+			} else {
+				fmt.Fprintf(&b, "\nNo quedaron hallazgos fuera de %s.\n", outside)
+			}
+			return b.String()
 		case opts.IgnoredByPath > 0 && len(coverageNotices) > 0:
 			b.WriteString("\nNo quedaron hallazgos fuera de ignore_paths en lo que se pudo revisar.\n")
 			return b.String()

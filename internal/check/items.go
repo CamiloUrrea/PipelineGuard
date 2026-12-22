@@ -9,9 +9,17 @@ import (
 	"strconv"
 	"strings"
 
+	"pipelineguard/internal/accept"
 	"pipelineguard/internal/ignore"
 	"pipelineguard/internal/parsers"
 )
+
+// idPlaceholder stands for the ID of an item in its own Fix steps.
+const idPlaceholder = "<ID>"
+
+// acceptAdvice is the last step of a secret: how to stop seeing it once it is
+// known to be fake or revoked.
+const acceptAdvice = "Si es un valor falso, o cuando ya la hayas revocado, ejecuta `pipelineguard accept " + idPlaceholder + " --reason \"...\"`."
 
 const whySecret = "Quien vea el repositorio puede usar esta clave como si fuera tú: leer datos, gastar tu saldo o borrar recursos."
 
@@ -73,13 +81,13 @@ func secretItem(rule string, group []parsers.Finding) Item {
 	}
 
 	committed, present := false, false
-	var where, fingerprints []string
+	var where, keys []string
 	for _, f := range group {
 		committed = committed || f.Commit != ""
 		present = present || !f.LineGone
 		where = append(where, secretLocation(f))
-		if f.Fingerprint != "" {
-			fingerprints = append(fingerprints, "`"+oneLine(f.Fingerprint)+"`")
+		if key := accept.KeyFor(f); key != "" {
+			keys = append(keys, key)
 		}
 	}
 
@@ -104,12 +112,11 @@ func secretItem(rule string, group []parsers.Finding) Item {
 	if committed {
 		fix = append(fix, "La clave seguirá en el historial de git. Una vez revocada, ya no sirve, así que no hace falta reescribirlo.")
 	}
-	if len(fingerprints) > 0 {
-		fix = append(fix, "Si es un valor falso, o cuando ya la hayas revocado, agrega a `.gitleaksignore`, una por línea: "+
-			strings.Join(limit(fingerprints, 5), ", "))
+	if len(keys) > 0 {
+		fix = append(fix, acceptAdvice)
 	}
 
-	return Item{Severity: group[0].Severity, Title: p.name, Where: where, Why: why, Fix: fix}
+	return Item{Severity: group[0].Severity, Title: p.name, Where: where, Why: why, Fix: fix, Keys: uniqueSorted(keys)}
 }
 
 func secretLocation(f parsers.Finding) string {
@@ -147,9 +154,10 @@ func dependencyItems(findings []parsers.Finding) []Item {
 			Title: fmt.Sprintf("Dependencia vulnerable: %s %s", oneLine(k.pkg), oneLine(k.version)),
 			Where: []string{oneLine(k.file)},
 		}
-		var ids, unfixed []string
+		var ids, unfixed, keys []string
 		target := ""
 		for _, f := range group {
+			keys = append(keys, accept.KeyFor(f))
 			if item.Severity == "" || parsers.SeverityRank(f.Severity) > parsers.SeverityRank(item.Severity) {
 				item.Severity = f.Severity
 			}
@@ -183,6 +191,7 @@ func dependencyItems(findings []parsers.Finding) []Item {
 		if len(unfixed) > 0 {
 			item.Fix = append(item.Fix, fmt.Sprintf("Aún no hay corrección para %s. Comprueba si te afecta o busca una alternativa.", strings.Join(limit(unfixed, 5), ", ")))
 		}
+		item.Keys = uniqueSorted(keys)
 		items = append(items, item)
 	}
 	return items
@@ -260,6 +269,7 @@ func sensitiveFiles(tracked, untracked []string) []Item {
 				Severity: "HIGH",
 				Title:    "Archivo sensible dentro de git",
 				Where:    []string{oneLine(f)},
+				Keys:     []string{accept.FileKey(f)},
 				Why:      "Este tipo de archivo suele tener contraseñas o claves, y cualquiera que vea el repositorio puede leerlo.",
 				Fix: []string{
 					"Ábrelo. Si solo tiene valores públicos o de ejemplo, puedes dejarlo.",
@@ -275,6 +285,7 @@ func sensitiveFiles(tracked, untracked []string) []Item {
 				Severity: "MEDIUM",
 				Title:    "Archivo sensible sin ignorar",
 				Where:    []string{oneLine(f)},
+				Keys:     []string{accept.FileKey(f)},
 				Why:      "Todavía no está en git, pero un `git add .` lo subiría con las contraseñas o claves que tenga.",
 				Fix:      []string{"Agrégalo a `.gitignore` antes del próximo commit."},
 			})
@@ -398,6 +409,13 @@ func sortBySeverity(items []Item) {
 			strings.Compare(a.Title, b.Title),
 		) < 0
 	})
+}
+
+// uniqueSorted returns the non-empty values, sorted and without repeats.
+func uniqueSorted(values []string) []string {
+	out := slices.DeleteFunc(slices.Clone(values), func(v string) bool { return v == "" })
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // limit keeps the first n values and says how many were left out.

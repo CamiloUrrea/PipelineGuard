@@ -248,19 +248,13 @@ func TestIntegration_HookGitleaksignoreStillWorks(t *testing.T) {
 	work, _ := hookRepo(t)
 	token := fakeToken(t)
 	commitFile(t, work, "settings.py", "token = \""+token+"\"\n")
-	// First find the fingerprint through a refused push, as a user would.
-	out, code := run(t, work, "pipelineguard", "check", "--offline")
-	require.NotEqual(t, 0, code, out)
-	var fingerprint string
-	for _, field := range strings.Fields(out) {
-		if strings.Contains(field, ":settings.py:") {
-			fingerprint = strings.Trim(field, "`,")
-		}
-	}
-	require.NotEmpty(t, fingerprint, out)
+	// gitleaks names a finding commit:file:rule:line, which is what .gitleaksignore takes.
+	head, code := run(t, work, "git", "rev-parse", "HEAD")
+	require.Equal(t, 0, code, head)
+	fingerprint := strings.TrimSpace(head) + ":settings.py:github-pat:1"
 	require.NoError(t, os.WriteFile(filepath.Join(work, ".gitleaksignore"), []byte(fingerprint+"\n"), 0o644))
 
-	out, code = gitCode(t, work, "push", "origin", "main")
+	out, code := gitCode(t, work, "push", "origin", "main")
 
 	assert.Equal(t, 0, code, out)
 }

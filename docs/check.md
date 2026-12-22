@@ -22,6 +22,15 @@ hallazgo(s) por ignore_paths.`, tanto en el texto como en `--for-agent`), y un
 área cuyos únicos hallazgos se ignoraron no aparece como "REVISADO, SIN
 PROBLEMAS". Las reglas están en `docs/config.md`.
 
+Desde `v1.3.0`, lo que ya revisaste y aceptaste con `pipelineguard accept` (ver
+`docs/accept.md`) no aparece, pero se cuenta: `ℹ N hallazgo(s) aceptado(s) en
+.pipelineguard-accepted.yml.`, en el texto y en `--for-agent`. Cada problema
+muestra su `ID: pg-…` bajo el título, que es lo que recibe `accept`. Si una
+aceptación venció, sus hallazgos vuelven y una línea lo dice. Un archivo de
+aceptados inválido termina con código `2`. El archivo se busca junto al
+`.pipelineguard.yml`, o sea en la raíz del repositorio. Un área cuyos únicos
+hallazgos se aceptaron no aparece como "REVISADO, SIN PROBLEMAS".
+
 ## Qué revisa
 
 | Área | Cómo |
@@ -73,8 +82,9 @@ Se leen:
 avisa: un falso positivo cuesta más que un acierto perdido.
 
 **Límites.** Se detecta por el **nombre**: PipelineGuard no lee el valor, así que
-puede avisar de una variable que en realidad no es secreta. Para ocultarla usa
-`ignore_paths` o cambia el nombre. No ve prefijos propios (como `envPrefix` de
+puede avisar de una variable que en realidad no es secreta. Para ocultarla
+acéptala con `pipelineguard accept <ID> --reason "..."` (solo ese archivo; la misma
+variable en otro archivo se sigue mostrando) o cambia el nombre. No ve prefijos propios (como `envPrefix` de
 Vite) ni lecturas indirectas (`const e = process.env; e.NEXT_PUBLIC_X`, o un nombre
 armado con texto). El área solo aparece como "revisada" si había archivos de
 código o `.env*` y todos se leyeron; en un proyecto sin ellos (Go, Python…) no se
@@ -120,7 +130,11 @@ listan sin cambiar el código de salida. Un fallo sale con `2`.
   archivos acotado (sin enlaces simbólicos, máximo 1 MiB), lectura de nombres y
   reglas de nombres. El lector se inyecta (`Scanners.ReadFile`).
 - `internal/check/render.go` — salida para terminal y para agentes.
-- `cmd/pipelineguard/check.go` — flags y códigos de salida.
+- `internal/accept` — archivo de hallazgos aceptados (ver `docs/accept.md`).
+  `check.RunWithAccepted` recibe el `*accept.Set` ya cargado y lo aplica hallazgo
+  por hallazgo, antes de agrupar. `Item.Keys` e `Item.ID` salen de ahí.
+- `cmd/pipelineguard/check.go` — flags y códigos de salida; `accept.go` repite esta
+  misma revisión (`project.review`) para el comando `accept`.
 
 **Archivos nuevos sin tocar el índice.** `git diff` no muestra archivos sin
 seguimiento. `gitrepo.WorktreeIndex` copia el índice a un archivo temporal y los

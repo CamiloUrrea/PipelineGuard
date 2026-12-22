@@ -11,6 +11,7 @@ package orchestrator
 import (
 	"fmt"
 
+	"pipelineguard/internal/accept"
 	"pipelineguard/internal/config"
 	"pipelineguard/internal/ignore"
 	"pipelineguard/internal/parsers"
@@ -101,6 +102,18 @@ func Run(cfg config.Config, runGitleaks, runTrivy ScannerFunc, repo Repo) (Resul
 // only the shallow notice is given, since the same missing history is the cause.
 // trivy findings have no commit and are never Preexisting.
 func RunWithBase(cfg config.Config, runGitleaks, runTrivy ScannerFunc, repo Repo, base string) (Result, error) {
+	return RunWithAccepted(cfg, runGitleaks, runTrivy, repo, base, nil)
+}
+
+// RunWithAccepted is RunWithBase for a project with a .pipelineguard-accepted.yml.
+// The caller loads the file (this package reads none) and passes it in; nil
+// accepts nothing.
+//
+// A finding is dropped, one by one and before the classification, the score and
+// the policy, only if its own key is accepted and not expired. How many were
+// dropped is stated in the Markdown and in Warnings, and so is how many
+// acceptances expired: a hidden finding is never "no finding".
+func RunWithAccepted(cfg config.Config, runGitleaks, runTrivy ScannerFunc, repo Repo, base string, acc *accept.Set) (Result, error) {
 	var findings []parsers.Finding
 	var warnings []string
 	var coverageNotices []string
@@ -132,6 +145,7 @@ func RunWithBase(cfg config.Config, runGitleaks, runTrivy ScannerFunc, repo Repo
 			coverageNotices = append(coverageNotices, shallowCloneNotice)
 		}
 		parsed = dropIgnored(parsed, ignored, &ignoredCount)
+		parsed = dropAccepted(parsed, acc)
 		if base != "" && !shallow {
 			if commits, err := repo.CommitsSince(base); err != nil {
 				coverageNotices = append(coverageNotices, baseUnresolvedNotice)
@@ -153,7 +167,8 @@ func RunWithBase(cfg config.Config, runGitleaks, runTrivy ScannerFunc, repo Repo
 		if err != nil {
 			return Result{}, fmt.Errorf("parsing trivy output: %w", err)
 		}
-		findings = append(findings, dropIgnored(parsed, ignored, &ignoredCount)...)
+		parsed = dropIgnored(parsed, ignored, &ignoredCount)
+		findings = append(findings, dropAccepted(parsed, acc)...)
 	}
 
 	if cfg.FailOn == config.FailOnNew && base == "" {
@@ -165,9 +180,20 @@ func RunWithBase(cfg config.Config, runGitleaks, runTrivy ScannerFunc, repo Repo
 		warnings = append(warnings, fmt.Sprintf("se ignoraron %d hallazgo(s) por ignore_paths", ignoredCount))
 	}
 
+	if line := accept.AcceptedLine(acc.Hidden()); line != "" {
+		warnings = append(warnings, line)
+	}
+	if line := accept.ExpiredLine(acc.Expired()); line != "" {
+		warnings = append(warnings, line)
+	}
+
 	score := scoring.ComputeScore(findings, cfg.SeverityWeights)
 	counts := scoring.CountBySeverity(findings)
-	markdown := report.GenerateMarkdownWith(findings, score, counts, coverageNotices, report.Options{IgnoredByPath: ignoredCount})
+	markdown := report.GenerateMarkdownWith(findings, score, counts, coverageNotices, report.Options{
+		IgnoredByPath:   ignoredCount,
+		Accepted:        acc.Hidden(),
+		AcceptedExpired: acc.Expired(),
+	})
 
 	sarifBytes, err := report.GenerateSARIF(findings)
 	if err != nil {
@@ -216,6 +242,18 @@ func locateInHead(findings []parsers.Finding, repo Repo) {
 			f.LineGone = true
 		}
 	}
+}
+
+// dropAccepted returns the findings whose key is not accepted. The Set counts
+// the ones it hides. A finding without a key is always kept.
+func dropAccepted(findings []parsers.Finding, acc *accept.Set) []parsers.Finding {
+	kept := findings[:0:0]
+	for _, f := range findings {
+		if !acc.Hide(accept.KeyFor(f)) {
+			kept = append(kept, f)
+		}
+	}
+	return kept
 }
 
 // dropIgnored returns the findings whose file is not matched by ignored, and adds

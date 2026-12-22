@@ -91,6 +91,15 @@ pipelineguard init --hook   # además, revisa cada git push
 
 El hook mira **solo las claves nuevas** de lo que vas a publicar, sin trivy ni el historial completo, así que es rápido. Si encuentra una, detiene el push y te dice qué hacer; para saltarlo una vez: `git push --no-verify`. Se quita con `pipelineguard init --remove-hook`. Cada clon tiene su propio hook, y no sustituye a la revisión completa de `pipelineguard check`. Detalles en [`docs/init.md`](docs/init.md).
 
+### Aceptar un hallazgo que ya revisaste (desde v1.3.0)
+
+```sh
+pipelineguard check                                             # cada problema muestra su ID
+pipelineguard accept pg-1a2b3c4d --reason "Es un valor falso del tutorial"
+```
+
+Lo anota en `.pipelineguard-accepted.yml` con un motivo y una fecha (90 días por defecto, un año como máximo). Hasta entonces no aparece, pero siempre se cuenta; al vencer, vuelve. Solo oculta ese hallazgo: otra clave, otro CVE u otro archivo se siguen mostrando. Sube el archivo a git y revísalo como código: quien pueda cambiarlo puede ocultar hallazgos. Aceptar una clave real no la hace segura: revócala. Detalles en [`docs/accept.md`](docs/accept.md).
+
 ## Configuración (opcional)
 
 Crea un `.pipelineguard.yml` en la raíz de tu repo para ajustar el comportamiento:

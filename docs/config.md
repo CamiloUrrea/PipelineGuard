@@ -89,6 +89,11 @@ todo, el reporte no dice "No se encontraron hallazgos": dice que no quedaron
 hallazgos fuera de `ignore_paths`. Con `check`, un área cuyos únicos hallazgos se
 ignoraron no se lista como "REVISADO, SIN PROBLEMAS".
 
+`ignore_paths` oculta rutas enteras y para siempre. Para hallazgos concretos, con
+motivo y fecha de vencimiento, usa `pipelineguard accept` (desde v1.3.0; archivo
+`.pipelineguard-accepted.yml`, ver `docs/accept.md`). El archivo se busca junto a
+`.pipelineguard.yml`.
+
 Es un subconjunto de `.gitignore`, implementado en `internal/ignore`:
 
 | Regla | Significado |
