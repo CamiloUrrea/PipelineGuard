@@ -131,7 +131,7 @@ func newRootCmd() *cobra.Command {
 
 	// Without this, adding a subcommand would also add `completion`.
 	cmd.CompletionOptions.DisableDefaultCmd = true
-	cmd.AddCommand(newCheckCmd())
+	cmd.AddCommand(newCheckCmd(), newInitCmd(), newPrePushCmd())
 
 	return cmd
 }

@@ -242,12 +242,24 @@ func runGit(dir string, args ...string) ([]byte, error) {
 
 // runGitEnv is runGit with extra environment variables.
 func runGitEnv(dir string, env []string, args ...string) ([]byte, error) {
+	return runGitFull(dir, env, "", args...)
+}
+
+// runGitIn is runGit with stdin.
+func runGitIn(dir, stdin string, args ...string) ([]byte, error) {
+	return runGitFull(dir, nil, stdin, args...)
+}
+
+func runGitFull(dir string, env []string, stdin string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		var exitErr *exec.ExitError

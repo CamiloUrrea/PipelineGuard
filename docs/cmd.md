@@ -2,7 +2,8 @@
 
 `cmd/pipelineguard/main.go` es el ejecutable final. El comando raíz corre todo el
 flujo de la Action de principio a fin, y es lo que describe este documento. El
-subcomando `check`, para uso local, está en `docs/check.md`.
+subcomando `check`, para uso local, está en `docs/check.md`. `init` y el comando
+oculto `pre-push` (el hook que revisa cada `git push`) están en `docs/init.md`.
 
 ## Flujo
 
