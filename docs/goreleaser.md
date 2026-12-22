@@ -91,7 +91,7 @@ Por defecto GoReleaser incluye en cada archive, además del binario, los archivo
 `name_template: 'checksums.txt'` — un único archivo `checksums.txt` con el
 SHA-256 de cada archive. El instalador (`action/scripts/install.sh`) lo usa para
 verificar la descarga. **No** hay firma configurada: `checksums.txt` no va
-firmado (cosign es roadmap v1.4; ver `docs/action-install.md` para lo que eso
+firmado (cosign está planeado; ver `docs/action-install.md` para lo que eso
 implica).
 
 ### `changelog`

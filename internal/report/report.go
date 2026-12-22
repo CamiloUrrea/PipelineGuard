@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"pipelineguard/internal/accept"
@@ -41,8 +42,15 @@ func severityRank(severity string) int {
 
 // escapeTableCell makes s safe to place inside a Markdown table cell: a literal
 // "|" would otherwise be read as a column separator and break the row, so it is
-// escaped as "\|".
+// escaped as "\|". A line break (a file name can contain one) would end the row,
+// so line breaks and the other control characters become a space.
 func escapeTableCell(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
 	return strings.ReplaceAll(s, "|", `\|`)
 }
 

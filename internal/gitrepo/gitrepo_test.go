@@ -196,3 +196,60 @@ func TestCommitsSince(t *testing.T) {
 		assert.Error(t, err)
 	})
 }
+
+func TestRoot_OutsideARepositoryHasOnlyOurSentence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	t.Chdir(dir)
+
+	_, err := new(Repo).Root()
+	require.ErrorIs(t, err, ErrNotRepository)
+	assert.NotContains(t, err.Error(), "exit status")
+	assert.NotContains(t, err.Error(), "stderr")
+
+	// git's message follows the user's language: ours must not depend on it.
+	t.Setenv("LANG", "es_ES.UTF-8")
+	t.Setenv("LC_ALL", "es_ES.UTF-8")
+	_, err = new(Repo).Root()
+	assert.ErrorIs(t, err, ErrNotRepository)
+}
+
+func TestRoot_BareRepositoryAndGitDir(t *testing.T) {
+	bare := filepath.Join(t.TempDir(), "bare.git")
+	git(t, filepath.Dir(bare), "init", "-q", "--bare", bare)
+	t.Chdir(bare)
+	_, err := new(Repo).Root()
+	assert.ErrorIs(t, err, ErrNoWorkTree)
+
+	dir := newRepo(t)
+	t.Chdir(filepath.Join(dir, ".git"))
+	_, err = new(Repo).Root()
+	assert.ErrorIs(t, err, ErrNoWorkTree)
+}
+
+func TestClassifyRootError_OtherErrorsKeepTheirDetail(t *testing.T) {
+	assert.Nil(t, classifyRootError("fatal: detected dubious ownership in repository at '/x'"))
+	assert.ErrorIs(t, classifyRootError("fatal: not a git repository (or any of the parent directories): .git"), ErrNotRepository)
+}
+
+func TestGitlinks(t *testing.T) {
+	dir := newRepo(t)
+	commitFile(t, dir, "a.txt", "one\n")
+	// A gitlink needs no real submodule and no .gitmodules.
+	git(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("a", 40)+",libs/dep one")
+	git(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("b", 40)+",tools")
+	t.Chdir(filepath.Join(dir))
+
+	links, err := new(Repo).Gitlinks()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"libs/dep one", "tools"}, links)
+}
+
+func TestGitlinks_NoneInAnOrdinaryRepository(t *testing.T) {
+	dir := newRepo(t)
+	commitFile(t, dir, "a.txt", "one\n")
+	t.Chdir(dir)
+	links, err := new(Repo).Gitlinks()
+	require.NoError(t, err)
+	assert.Empty(t, links)
+}

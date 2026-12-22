@@ -81,7 +81,15 @@ func runInit(opts initOptions, repo initRepo, lookPath func(string) (string, err
 	}
 	root, err := repo.Root()
 	if err != nil {
-		return fail("esta carpeta no está dentro de un repositorio de git (ejecuta `git init` primero): %s", oneLineErr(err))
+		switch {
+		case errors.Is(err, gitrepo.ErrNotRepository):
+			return fail("%s. Ejecuta `git init` primero", err)
+		case errors.Is(err, gitrepo.ErrNoWorkTree):
+			return fail("%s", err)
+		}
+		// Anything else (dubious ownership, a broken repository) keeps git's
+		// detail: the person needs it.
+		return fail("git no pudo leer el repositorio de esta carpeta (si no hay uno, ejecuta `git init` primero): %s", oneLineErr(err))
 	}
 
 	if opts.removeHook {

@@ -7,6 +7,10 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -117,4 +121,119 @@ func Load(path string) (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// Warnings lists, in Spanish, the keys of the file at path that Load ignores:
+// usually typos such as fail_treshold, which would otherwise leave people
+// believing a setting is active. Each one says its line and, when it is close to
+// a known key, which one was probably meant. It never reports a value, and
+// severity_weights keys are free. A missing or unreadable file, or one that is
+// not valid YAML, has no warnings: Load reports those as errors.
+func Warnings(path string) []string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil || len(doc.Content) == 0 {
+		return nil
+	}
+	name := filepath.Base(path)
+	type warning struct {
+		line int
+		msg  string
+	}
+	var found []warning
+	check := func(mapping *yaml.Node, known []string, prefix string) {
+		for i := 0; i+1 < len(mapping.Content); i += 2 {
+			key := mapping.Content[i]
+			// Merge keys and aliases are resolved by yaml itself: not judged.
+			if key.Kind != yaml.ScalarNode || key.Tag == "!!merge" {
+				continue
+			}
+			if slices.Contains(known, key.Value) {
+				continue
+			}
+			shown := prefix + sanitizeKey(key.Value)
+			msg := fmt.Sprintf("%s, línea %d: `%s` no es una opción conocida y se ignora.", name, key.Line, shown)
+			if near := closest(key.Value, known); near != "" {
+				msg += fmt.Sprintf(" ¿Quisiste decir `%s%s`?", prefix, near)
+			}
+			found = append(found, warning{key.Line, msg})
+		}
+	}
+
+	top := doc.Content[0]
+	if top.Kind != yaml.MappingNode {
+		return nil
+	}
+	check(top, yamlKeys(reflect.TypeOf(Config{})), "")
+	for i := 0; i+1 < len(top.Content); i += 2 {
+		if top.Content[i].Value == "scanners" && top.Content[i+1].Kind == yaml.MappingNode {
+			check(top.Content[i+1], yamlKeys(reflect.TypeOf(ScannersConfig{})), "scanners.")
+		}
+	}
+	// In file order, whatever block they came from.
+	slices.SortStableFunc(found, func(a, b warning) int { return a.line - b.line })
+	var out []string
+	for _, w := range found {
+		out = append(out, w.msg)
+	}
+	return out
+}
+
+// yamlKeys returns the yaml names of the fields of a struct type, so the list of
+// known keys can never fall behind the struct.
+func yamlKeys(t reflect.Type) []string {
+	var keys []string
+	for i := range t.NumField() {
+		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("yaml"), ","); name != "" && name != "-" {
+			keys = append(keys, name)
+		}
+	}
+	return keys
+}
+
+// sanitizeKey makes a key from the file safe to print: no control characters.
+func sanitizeKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || (r >= 0x7f && r < 0xa0) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// closest returns the known key that is at most two edits away from key, the
+// nearest one, or "" when none is close enough to be a likely typo.
+func closest(key string, known []string) string {
+	best, bestDist := "", 3
+	for _, k := range known {
+		if d := editDistance(key, k); d < bestDist && d <= len([]rune(key))/2 {
+			best, bestDist = k, d
+		}
+	}
+	return best
+}
+
+// editDistance is the Levenshtein distance between a and b.
+func editDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur := make([]int, len(rb)+1)
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(rb)]
 }

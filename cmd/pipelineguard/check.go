@@ -78,6 +78,7 @@ func openProject(configPath string, now time.Time, stderr io.Writer) (*project, 
 	if err != nil {
 		return fail("loading config %q: %v", cfgPath, err)
 	}
+	warnUnknownKeys(cfgPath, stderr)
 	acceptedPath := filepath.Join(filepath.Dir(cfgPath), accept.FileName)
 	acc, err := accept.Load(acceptedPath, now)
 	if err != nil {
@@ -99,6 +100,7 @@ func (p *project) review(offline bool, stderr io.Writer) check.Result {
 		GitleaksHistory:  scanners.RunGitleaks,
 		GitleaksStaged:   scanners.RunGitleaksStaged,
 		GitleaksWorktree: scanners.RunGitleaksWorktree,
+		GitleaksConfig:   func() error { return scanners.GitleaksConfigProblem(".") },
 		Trivy:            func() ([]byte, error) { return scanners.RunTrivyLocal(offline) },
 		ReadFile:         check.ReadProjectFile,
 	}, p.accepted)

@@ -134,7 +134,7 @@ func TestAcceptItem_RefusesASymlinkedFile(t *testing.T) {
 	target := filepath.Join(dir, "elsewhere")
 	require.NoError(t, os.WriteFile(target, []byte("x"), 0o644))
 	path := filepath.Join(dir, accept.FileName)
-	require.NoError(t, os.Symlink(target, path))
+	symlink(t, target, path)
 
 	_, err := acceptItem(check.Result{Blocking: []check.Item{secretItem("a:1")}}, "pg-1a2b3c4d", "r", "2027-03-21", path, acceptNow)
 

@@ -14,6 +14,7 @@ import (
 
 	"pipelineguard/internal/accept"
 	"pipelineguard/internal/config"
+	"pipelineguard/internal/gitrepo"
 	"pipelineguard/internal/ignore"
 	"pipelineguard/internal/parsers"
 	"pipelineguard/internal/scanners"
@@ -26,6 +27,8 @@ type Repo interface {
 	CurrentLine(file, commit string, line int) (current int, ok bool, err error)
 	Files() (tracked, untracked []string, err error)
 	WorktreeIndex() (path string, cleanup func(), err error)
+	// Gitlinks lists the submodules, relative to the repository root.
+	Gitlinks() ([]string, error)
 }
 
 // Scanners are the external tools, injected so the flow can be tested without
@@ -35,6 +38,9 @@ type Scanners struct {
 	GitleaksStaged   func() ([]byte, error)
 	GitleaksWorktree func(indexFile string) ([]byte, error)
 	Trivy            func() ([]byte, error)
+	// GitleaksConfig, when not nil, reports a gitleaks configuration that would
+	// leave gitleaks without rules. See scanners.GitleaksConfigProblem.
+	GitleaksConfig func() error
 	// ReadFile reads a project file for the browser area. It must return
 	// ErrTooLarge and ErrNotRegular for files it does not read, and an error
 	// satisfying os.ErrNotExist for a file that is gone. See ReadProjectFile.
@@ -163,17 +169,29 @@ func RunWithAccepted(cfg config.Config, repo Repo, sc Scanners, acc *accept.Set)
 		return sensitiveFiles(keptTracked, keptUntracked), n1 + n2, a1 + a2
 	}
 
+	var cfgProblem error
+	if sc.GitleaksConfig != nil && cfg.Scanners.Gitleaks {
+		cfgProblem = sc.GitleaksConfig()
+	}
+
 	switch {
 	case repoErr != nil:
 		// Without git there is no history, no ignore rules and no pending work.
 		res.Gaps = append(res.Gaps, Gap{
 			What:   "Claves y archivos sensibles",
-			Why:    "git no pudo leer un repositorio en esta carpeta. Si el proyecto aún no usa git, ejecuta `git init` y repite la revisión. " + oneLine(repoErr.Error()),
+			Why:    noRepositoryReason(repoErr),
 			Failed: true,
 		})
 	case !cfg.Scanners.Gitleaks:
 		res.Gaps = append(res.Gaps, Gap{What: areaHistory, Why: "gitleaks " + disabledReason},
 			Gap{What: areaPending, Why: "gitleaks " + disabledReason})
+		found, hidden, accepted := sensitive()
+		area(areaFiles, found, hidden, accepted, nil)
+	case cfgProblem != nil:
+		// Scanning would "find nothing" for the wrong reason.
+		why := oneLine(cfgProblem.Error())
+		res.Gaps = append(res.Gaps, Gap{What: areaHistory, Why: why, Failed: true},
+			Gap{What: areaPending, Why: why, Failed: true})
 		found, hidden, accepted := sensitive()
 		area(areaFiles, found, hidden, accepted, nil)
 	default:
@@ -229,6 +247,7 @@ func RunWithAccepted(cfg config.Config, repo Repo, sc Scanners, acc *accept.Set)
 
 	// A repo.Files failure is already a gap above: there is nothing to read.
 	if repoErr == nil {
+		res.Gaps = append(res.Gaps, submoduleGaps(repo, ignored)...)
 		browser := browserSecretsAccepting(slices.Concat(tracked, untracked), ignored, acc, sc.ReadFile)
 		res.Gaps = append(res.Gaps, browser.gaps...)
 		if browser.examined > 0 && len(browser.gaps) == 0 {
@@ -266,6 +285,43 @@ func RunWithAccepted(cfg config.Config, repo Repo, sc Scanners, acc *accept.Set)
 	sortBySeverity(res.Blocking)
 	sortBySeverity(res.Review)
 	return res
+}
+
+// maxSubmodules is how many submodules a gap names.
+const maxSubmodules = 3
+
+// submoduleGaps says that the content of the submodules was not reviewed: git
+// only holds a commit id for them. Submodules that ignore_paths covers are not
+// mentioned.
+func submoduleGaps(repo Repo, ignored ignore.Matcher) []Gap {
+	const what = "Contenido de los submódulos"
+	links, err := repo.Gitlinks()
+	if err != nil {
+		return []Gap{{What: what, Why: "no pude comprobar si el proyecto tiene submódulos. " + oneLine(err.Error()), Failed: true}}
+	}
+	var shown []string
+	total := 0
+	for _, link := range links {
+		// A folder pattern such as "vendor/lib/" matches what is inside it.
+		if ignored.Match(link) || ignored.Match(link+"/x") {
+			continue
+		}
+		total++
+		if len(shown) < maxSubmodules {
+			shown = append(shown, oneLine(link))
+		}
+	}
+	if total == 0 {
+		return nil
+	}
+	list := strings.Join(shown, ", ")
+	if total > len(shown) {
+		list += fmt.Sprintf(" y %d más", total-len(shown))
+	}
+	return []Gap{{
+		What: what,
+		Why:  "el proyecto tiene submódulos (" + list + ") y su contenido no se revisa. Ejecuta `pipelineguard check` dentro de cada uno",
+	}}
 }
 
 // dropIgnored returns the findings that ignored does not match, and how many it
@@ -372,6 +428,19 @@ func scanPending(repo Repo, sc Scanners) ([]parsers.Finding, error) {
 		return nil, fmt.Errorf("cambios sin preparar: %w", err)
 	}
 	return append(staged, worktree...), nil
+}
+
+// noRepositoryReason explains why git could not read the repository. For the
+// two common cases only our own sentence is shown; any other error keeps git's
+// detail, because the user needs it (for instance "dubious ownership").
+func noRepositoryReason(err error) string {
+	switch {
+	case errors.Is(err, gitrepo.ErrNotRepository):
+		return oneLine(err.Error()) + ". Si el proyecto aún no usa git, ejecuta `git init` y repite la revisión"
+	case errors.Is(err, gitrepo.ErrNoWorkTree):
+		return oneLine(err.Error())
+	}
+	return "git no pudo leer un repositorio en esta carpeta. Si el proyecto aún no usa git, ejecuta `git init` y repite la revisión. " + oneLine(err.Error())
 }
 
 // reason turns an error into something the user can act on.

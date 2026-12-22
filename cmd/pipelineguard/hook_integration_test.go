@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -33,7 +34,7 @@ func builtBinDir(t *testing.T) string {
 		if buildErr != nil {
 			return
 		}
-		out, err := exec.Command("go", "build", "-o", filepath.Join(binDir, "pipelineguard"), ".").CombinedOutput()
+		out, err := exec.Command("go", "build", "-o", filepath.Join(binDir, "pipelineguard"+exeSuffix()), ".").CombinedOutput()
 		if err != nil {
 			buildErr = &buildError{err: err, out: string(out)}
 		}
@@ -278,8 +279,11 @@ func TestIntegration_HookWithoutTheBinaryWarnsAndLetsThePushThrough(t *testing.T
 	// A PATH with git but without pipelineguard.
 	gitPath, err := exec.LookPath("git")
 	require.NoError(t, err)
-	bin := t.TempDir()
-	require.NoError(t, os.Symlink(gitPath, filepath.Join(bin, "git")))
+	bin := filepath.Dir(gitPath)
+	if runtime.GOOS != "windows" { // there, git has a folder of its own
+		bin = t.TempDir()
+		symlink(t, gitPath, filepath.Join(bin, "git"))
+	}
 	t.Setenv("PATH", bin)
 
 	out, code := run(t, work, gitPath, "push", "origin", "main")
@@ -334,4 +338,12 @@ func TestIntegration_SecretAddedInAMergeResolutionIsFound(t *testing.T) {
 	code, report := runCheckIn(t, work, checkOptions{offline: true})
 	assert.NotZero(t, code)
 	assert.Contains(t, report, "src/a.txt:1 (commit ")
+}
+
+// exeSuffix is the extension Windows needs to find the binary on PATH.
+func exeSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
 }

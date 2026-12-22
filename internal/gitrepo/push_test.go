@@ -3,6 +3,7 @@ package gitrepo
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -205,8 +206,19 @@ func TestIsInside(t *testing.T) {
 	assert.False(t, IsInside(base+"-x", base))
 
 	link := filepath.Join(base, "link")
-	require.NoError(t, os.Symlink(t.TempDir(), link))
+	symlink(t, t.TempDir(), link)
 	assert.False(t, IsInside(filepath.Join(link, "hooks"), base), "a symlink that leaves the folder is outside")
+}
+
+// git prints paths with forward slashes even on Windows ("C:/x/y"), so both
+// spellings must give the same answer.
+func TestIsInside_MixedSeparators(t *testing.T) {
+	base := t.TempDir()
+	slashed := filepath.ToSlash(base)
+	assert.True(t, IsInside(filepath.Join(base, "a", "hooks"), slashed))
+	assert.True(t, IsInside(slashed+"/a/hooks", base))
+	assert.False(t, IsInside(slashed+"-x/hooks", base))
+	assert.False(t, IsInside(filepath.ToSlash(filepath.Dir(base)), slashed))
 }
 
 // isolateGit keeps the developer's own git configuration out of the test.
@@ -214,4 +226,16 @@ func isolateGit(t *testing.T) {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+}
+
+// symlink creates a symlink, or skips the test where that needs a privilege the
+// machine does not give (Windows without developer mode).
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create symlinks on this Windows machine: %v", err)
+		}
+		require.NoError(t, err)
+	}
 }

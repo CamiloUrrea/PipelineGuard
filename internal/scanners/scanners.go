@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -82,24 +84,78 @@ func runGitleaks(buildArgs func(reportPath string) []string, env ...string) ([]b
 		installURL:  "https://github.com/gitleaks/gitleaks",
 		buildArgs:   buildArgs,
 		checkStderr: gitleaksGitFailure,
-		env:         append(env, silenceCRLFWarnings()...),
+		env:         append(env, gitleaksGitEnv()...),
 	})
 }
 
-// silenceCRLFWarnings returns the environment that turns off git's "CRLF will be
-// replaced by LF" warnings. They go to stderr, and gitleaks stops scanning as
-// soon as git writes anything there. It appends to any configuration already
-// passed through GIT_CONFIG_COUNT instead of replacing it.
-func silenceCRLFWarnings() []string {
+// gitleaksGitEnv returns the environment for the git processes gitleaks starts,
+// so that what git prints is what gitleaks expects:
+//   - core.safecrlf=false turns off git's "CRLF will be replaced by LF"
+//     warnings. They go to stderr, and gitleaks stops scanning as soon as git
+//     writes anything there.
+//   - color.ui=false and color.diff=false: with "always" in the user's
+//     configuration git colours the diff, gitleaks understands nothing and
+//     reports no findings.
+//   - core.attributesFile=<null device> (not on Windows): a global attributes
+//     file with `-diff` or a textconv driver hides file contents.
+//   - GIT_ATTR_SOURCE=<empty tree> makes git ignore the repository's
+//     .gitattributes for the same reason (git 2.43 or newer; older versions
+//     ignore the variable). git still detects real binaries by content.
+//
+// The configuration is appended to whatever was already passed through
+// GIT_CONFIG_COUNT instead of replacing it.
+func gitleaksGitEnv() []string {
+	entries := [][2]string{
+		{"core.safecrlf", "false"},
+		{"color.ui", "false"},
+		{"color.diff", "false"},
+	}
+	// Not on Windows: "NUL" as a config file has not been checked there, and a
+	// git warning would stop every scan.
+	if runtime.GOOS != "windows" {
+		entries = append(entries, [2]string{"core.attributesFile", os.DevNull})
+	}
+	env := gitConfigEnv(entries)
+	if id := emptyTreeID(); id != "" {
+		env = append(env, "GIT_ATTR_SOURCE="+id)
+	}
+	return env
+}
+
+// gitConfigEnv returns the GIT_CONFIG_* variables for key/value pairs, after any
+// configuration already in the environment.
+func gitConfigEnv(entries [][2]string) []string {
 	n, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
 	if err != nil || n < 0 {
 		n = 0
 	}
-	return []string{
-		fmt.Sprintf("GIT_CONFIG_COUNT=%d", n+1),
-		fmt.Sprintf("GIT_CONFIG_KEY_%d=core.safecrlf", n),
-		fmt.Sprintf("GIT_CONFIG_VALUE_%d=false", n),
+	env := []string{fmt.Sprintf("GIT_CONFIG_COUNT=%d", n+len(entries))}
+	for i, e := range entries {
+		env = append(env,
+			fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", n+i, e[0]),
+			fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", n+i, e[1]))
 	}
+	return env
+}
+
+// emptyTreeID returns the id of the empty tree for the object format of the
+// repository in the current directory (SHA-1 and SHA-256 differ), or "" when
+// git cannot tell, for instance outside a repository. It writes nothing. Stdin
+// is an empty reader and not /dev/null, which does not exist on Windows.
+func emptyTreeID() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "hash-object", "-t", "tree", "--stdin")
+	cmd.Stdin = strings.NewReader("")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	id := strings.TrimSpace(string(out))
+	if (len(id) != 40 && len(id) != 64) || strings.Trim(id, "0123456789abcdef") != "" {
+		return ""
+	}
+	return id
 }
 
 // gitleaksDiffArgs returns a builder for `gitleaks git --pre-commit`, which
@@ -271,12 +327,14 @@ func runScanner(run scannerRun) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
 	defer cancel()
 
-	var stderr strings.Builder
+	var stderrBuf strings.Builder
 	cmd := exec.CommandContext(ctx, run.binary, run.buildArgs(reportPath)...)
 	cmd.Env = append(os.Environ(), run.env...)
-	cmd.Stderr = &stderr
+	cmd.Stderr = &stderrBuf
 	cmd.WaitDelay = scanWaitDelay
 	runErr := cmd.Run()
+	// The scanners colour their logs; the codes would show up in our errors.
+	stderr := stripANSI(stderrBuf.String())
 
 	// When the deadline fires, CommandContext kills the process and Run returns
 	// a bare "signal: killed" / exit error. Replace it with an explicit timeout
@@ -291,13 +349,13 @@ func runScanner(run scannerRun) ([]byte, error) {
 
 	if isExecutionFailure(runErr, hasContent) {
 		return nil, fmt.Errorf("running %s failed: %w (stderr: %s)",
-			name, runErr, strings.TrimSpace(stderr.String()))
+			name, runErr, strings.TrimSpace(stderr))
 	}
 
 	if run.checkStderr != nil {
-		if err := run.checkStderr(stderr.String()); err != nil {
+		if err := run.checkStderr(stderr); err != nil {
 			return nil, fmt.Errorf("running %s failed: %w (stderr: %s)",
-				name, err, strings.TrimSpace(stderr.String()))
+				name, err, strings.TrimSpace(stderr))
 		}
 	}
 
@@ -306,6 +364,14 @@ func runScanner(run scannerRun) ([]byte, error) {
 	}
 
 	return reportBytes, nil
+}
+
+// ansiSequence matches ANSI escape sequences: CSI (colours, cursor moves) and
+// OSC (titles, links).
+var ansiSequence = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+
+func stripANSI(s string) string {
+	return ansiSequence.ReplaceAllString(s, "")
 }
 
 // isExecutionFailure separates "the process could not run at all" (a real

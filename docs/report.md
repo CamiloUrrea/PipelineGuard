@@ -98,7 +98,10 @@ func escapeTableCell(s string) string // reemplaza "|" por "\|"
 ```
 
 `path A|path B` se renderiza como `path A\|path B`, y la fila conserva sus 5
-columnas.
+columnas. Un salto de línea (un nombre de archivo puede tenerlo) terminaría la
+fila, así que los saltos de línea y los demás caracteres de control se cambian
+por un espacio. El SARIF no necesita esto: el nombre del archivo va como dato
+JSON y los mensajes no lo incluyen.
 
 ### Truncado del comentario (Bloque 22)
 
