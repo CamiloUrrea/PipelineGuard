@@ -32,3 +32,4 @@ PipelineGuard es una herramienta en Go que orquesta escáneres de seguridad
 - [Bloque 25] Cobertura honesta del historial (v1.1.1): aviso de clon superficial, fallo si git no puede leer el repo, `--redact`, commit de cada hallazgo y tests de integración con escáneres reales — ver docs/orchestrator.md, docs/scanners.md y docs/ci-cd.md
 - [Bloque 26] `pipelineguard check`: revisión local antes de publicar — ver docs/check.md
 - [Bloque 27] `ignore_paths` y claves nuevas frente a antiguas en un PR (`fail_on`) — ver docs/config.md
+- [Bloque 28] Claves privadas en variables públicas del navegador (`pipelineguard check`, v1.3) — ver docs/check.md

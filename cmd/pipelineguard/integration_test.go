@@ -258,6 +258,31 @@ func TestIntegration_IgnorePathsHidesASecretAndSaysSo(t *testing.T) {
 	}
 }
 
+func TestIntegration_CheckFindsAPrivateKeyExposedToTheBrowser(t *testing.T) {
+	dir, value := t.TempDir(), "sk-"+strings.TrimPrefix(fakeToken(t), "ghp_")
+	git(t, dir, "init", "-q")
+	write(t, dir, ".pipelineguard.yml", "scanners: {gitleaks: false, trivy: false}\n")
+	write(t, dir, ".gitignore", ".env\n")
+	write(t, dir, ".env", "NEXT_PUBLIC_OPENAI_API_KEY="+value+"\n")
+	commitFile(t, dir, "src/a.ts", "const key = process.env.NEXT_PUBLIC_OPENAI_API_KEY\n")
+
+	for _, forAgent := range []bool{false, true} {
+		code, out := runCheckIn(t, dir, checkOptions{forAgent: forAgent})
+		assert.Equal(t, 1, code, out)
+		assert.Contains(t, out, "NEXT_PUBLIC_OPENAI_API_KEY")
+		assert.Contains(t, out, "src/a.ts:1")
+		assert.NotContains(t, out, ".env:1", "an ignored .env is not read")
+		assert.NotContains(t, out, value)
+	}
+
+	// A public-by-design name is silent.
+	commitFile(t, dir, "src/a.ts", "const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY\n")
+	code, out := runCheckIn(t, dir, checkOptions{})
+	assert.Equal(t, 0, code, out)
+	assert.Contains(t, out, "Claves privadas en variables públicas del navegador")
+	assert.NotContains(t, out, value)
+}
+
 func TestIntegration_InvalidIgnorePathsIsAToolFailure(t *testing.T) {
 	dir := t.TempDir()
 	git(t, dir, "init", "-q")
