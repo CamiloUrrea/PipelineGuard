@@ -132,7 +132,7 @@ transporte. Verificar el SHA-256 contra el `checksums.txt` que GoReleaser
   (proxy interno o cache que sirve un archivo distinto o viejo).
 
 > **Límite:** `checksums.txt` **no está firmado**. `.goreleaser.yaml` no
-> configura ninguna firma: la firma de binarios con cosign es roadmap **v1.4**
+> configura ninguna firma: la firma de binarios con cosign está planeada
 > (ver `ARCHITECTURE.md`). Como el checksum viaja en el mismo release que el
 > binario, quien pueda reemplazar assets del release (p. ej. con una cuenta
 > comprometida) puede reemplazar ambos. El checksum garantiza **integridad**,

@@ -40,7 +40,7 @@ Ningún job de CI escribe en el repo ni usa la API de GitHub más allá de leer
 el código, así que el `GITHUB_TOKEN` queda en solo lectura en vez de heredar los
 permisos por defecto del repositorio (que pueden ser de escritura).
 
-Cuatro jobs **independientes**, corren en paralelo (ninguno depende de otro vía
+Los jobs son **independientes**, corren en paralelo (ninguno depende de otro vía
 `needs:`):
 
 ### Job `go`
@@ -58,6 +58,13 @@ Cuatro jobs **independientes**, corren en paralelo (ninguno depende de otro vía
    la lista **no está vacía**, el step imprime esos archivos a stderr y hace
    `exit 1` — **falla el job**, no es solo un reporte informativo.
 6. `go test ./... -v -count=1`.
+
+### Job `go-cross-platform` (v1.3.0)
+
+En `windows-latest` y `macos-latest`: `go vet`, los tests unitarios y los de
+integración con gitleaks y trivy reales, que incluyen pushes de verdad a través del
+hook. En Windows, trivy se extrae con PowerShell porque su instalador necesita
+`unzip`, que Git Bash no trae.
 
 ### Job `integration`
 
@@ -317,7 +324,7 @@ proyecto" en el `README.md` de la raíz):
 Sigue **sin** verificarse:
 
 - **La entrada `directory: /action` de Dependabot** en particular (ver arriba).
-- Runners Windows, macOS y Ubuntu 26; PRs desde forks; repos privados sin
+- La Action en runners Windows, macOS y Ubuntu 26; PRs desde forks; repos privados sin
   GitHub Advanced Security; repos con muchos hallazgos.
 
 Los cambios del Bloque 22 en `ci.yml` (`permissions: contents: read` y el job

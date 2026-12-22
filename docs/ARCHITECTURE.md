@@ -2,7 +2,7 @@
 
 ## 1. Visión general
 
-**PipelineGuard** es una GitHub Action que orquesta escáneres de seguridad ya probados en la industria (gitleaks, trivy) y consolida sus resultados en **un único reporte normalizado, con severidad unificada y un risk score agregado**. Se agrega a cualquier repositorio con un step (`uses: CamiloUrrea/PipelineGuard/action@v1`) más los steps que instalan gitleaks y trivy, y corre automáticamente en cada Pull Request.
+**PipelineGuard** es una herramienta de línea de comandos y una GitHub Action que orquesta escáneres de seguridad ya probados en la industria (gitleaks, trivy) y consolida sus resultados en **un único reporte normalizado, con severidad unificada y un risk score agregado**. Se agrega a cualquier repositorio con un step (`uses: CamiloUrrea/PipelineGuard/action@v1`) más los steps que instalan gitleaks y trivy, y corre automáticamente en cada Pull Request. En el equipo de cada persona, `pipelineguard check` hace la misma revisión antes de publicar y explica cómo arreglar cada problema (ver `docs/check.md`).
 
 El valor del proyecto no está en la detección (eso ya lo hacen bien las herramientas subyacentes), sino en la **orquestación, normalización y experiencia de desarrollador**: un solo reporte legible en vez de un formato de salida distinto por herramienta que nadie revisa.
 
@@ -16,11 +16,11 @@ El valor del proyecto no está en la detección (eso ya lo hacen bien las herram
 - Modo informativo por defecto (no bloquea el build).
 - Distribución como composite action + binario en GitHub Releases.
 
-### Fuera de alcance para v1 (roadmap)
-- **v1.2** — `pipelineguard check`: revisión local antes de publicar (ver `docs/check.md`); separar las claves nuevas del PR de las antiguas, según su commit (hecho; trivy no se clasifica); aplicar `ignore_paths` (hecho).
-- **v1.3** — `pipelineguard check` avisa de claves privadas en variables públicas del navegador (`NEXT_PUBLIC_…`, `VITE_…`; ver `docs/check.md`); `pipelineguard init [--hook]` y un hook pre-push que revisa solo las claves nuevas de cada push (ver `docs/init.md`); `pipelineguard accept` y `.pipelineguard-accepted.yml`: aceptar un hallazgo concreto con motivo y fecha de vencimiento, en `check`, el comando raíz y el hook (ver `docs/accept.md`); soporte para Checkov/tfsec (IaC).
-- **v1.4** — firma de binarios con cosign (Sigstore) para trazabilidad de la cadena de suministro.
-- Futuro — dashboard web con tendencia histórica del risk score por repo.
+### Después del MVP
+- **v1.2** (publicada) — `pipelineguard check`: revisión local antes de publicar (ver `docs/check.md`); separar las claves nuevas del PR de las antiguas, según su commit (hecho; trivy no se clasifica); aplicar `ignore_paths` (hecho).
+- **v1.3** (publicada) — `pipelineguard check` avisa de claves privadas en variables públicas del navegador (`NEXT_PUBLIC_…`, `VITE_…`; ver `docs/check.md`); `pipelineguard init [--hook]` y un hook pre-push que revisa solo las claves nuevas de cada push (ver `docs/init.md`); `pipelineguard accept` y `.pipelineguard-accepted.yml`: aceptar un hallazgo concreto con motivo y fecha de vencimiento, en `check`, el comando raíz y el hook (ver `docs/accept.md`).
+- **Planeado, sin versión** — firma de binarios con cosign (Sigstore) para trazabilidad de la cadena de suministro.
+- **Fuera de alcance** — dashboards y servicios alojados: todo corre en el equipo o en el runner de cada persona.
 
 ## 3. Plataforma tecnológica
 
@@ -30,7 +30,7 @@ El valor del proyecto no está en la detección (eso ya lo hacen bien las herram
 | CLI framework | Cobra | Estándar de facto (usado por `gh`, `kubectl`). |
 | Testing | `testing` + `testify/assert` | Librería estándar + aserciones legibles. |
 | Release | GoReleaser | Compilación cruzada, checksums y changelog automatizados. |
-| Distribución de la Action | Composite action (bash) + binario en GitHub Releases | Evita overhead de Docker; arranque casi instantáneo. Se publican binarios para Linux/macOS/Windows, pero solo Linux (`ubuntu-latest`, amd64) está validado en un runner real. |
+| Distribución de la Action | Composite action (bash) + binario en GitHub Releases | Evita overhead de Docker; arranque casi instantáneo. Se publican binarios para Linux/macOS/Windows, y el binario se prueba en los tres sistemas; la Action solo está validada en Linux (`ubuntu-latest`, amd64). |
 | Licencia | MIT | Máxima libertad de uso, alineado con el objetivo de que "cualquiera lo use". |
 
 ## 4. Arquitectura del sistema
@@ -70,7 +70,7 @@ Monorepo único, siguiendo el [Standard Go Project Layout](https://github.com/go
 
 ```
 pipelineguard/
-├── cmd/pipelineguard/       # entry point (main.go): flags, exit codes 0/1/2
+├── cmd/pipelineguard/       # comando raíz (la Action), check, init, accept y pre-push
 ├── internal/
 │   ├── config/              # carga de .pipelineguard.yml + defaults
 │   ├── parsers/             # parseo de gitleaks/trivy + normalización de severidad (Finding, SeverityRank)
@@ -80,8 +80,9 @@ pipelineguard/
 │   ├── report/              # generación de Markdown (con truncado para el límite de GitHub) y SARIF
 │   ├── orchestrator/        # une todo: escáneres → parsers → scoring → report → policy
 │   ├── check/               # revisión local: áreas, explicación de cada problema y salida
+│   ├── accept/              # hallazgos aceptados: IDs y .pipelineguard-accepted.yml
 │   ├── ignore/              # reglas de ignore_paths (subconjunto de .gitignore)
-│   ├── gitrepo/             # consultas a git: clon superficial, línea actual de un hallazgo
+│   ├── gitrepo/             # consultas a git: clon superficial, línea actual, commits de un push, hooks, submódulos
 │   └── scanners/            # ejecución real de gitleaks/trivy (os/exec + timeout)
 ├── action/
 │   ├── action.yml           # composite action (7 steps)
@@ -90,7 +91,7 @@ pipelineguard/
 ├── .goreleaser.yaml
 ├── .github/
 │   ├── workflows/
-│   │   ├── ci.yml           # build/vet/gofmt/test + golangci-lint + govulncheck + shellcheck/bats, en cada PR y push a main
+│   │   ├── ci.yml           # build/vet/gofmt/test (Linux, Windows y macOS) + integración + golangci-lint + govulncheck + shellcheck/bats, en cada PR y push a main
 │   │   ├── self-scan.yml    # dogfooding: PipelineGuard sobre el propio repo (último binario publicado + ./action)
 │   │   └── release.yml      # GoReleaser + tag flotante vN, en cada tag v*
 │   ├── dependabot.yml       # gomod + github-actions (/ y /action), semanal
@@ -174,8 +175,8 @@ severity_weights:
 
 - **Unitarios (Go)**: todos los paquetes de `internal/` y `cmd/`, con `testing` + `testify`. Los parsers usan fixtures JSON con la forma real de las salidas de gitleaks/trivy, con valores ficticios. No ejecutan los escáneres reales: `internal/scanners` solo prueba "binario ausente", la regla de `isExecutionFailure` y el timeout (con el propio ejecutable de test como escáner falso).
 - **Scripts de la Action (bash)**: `shellcheck` + `bats`, con `gh`/`curl`/`pipelineguard` falsos en PATH. Nunca red ni GitHub real.
-- **Integración (Go)**: `cmd/pipelineguard/integration_test.go` (build tag `integration`, job propio en CI) corre el flujo completo con gitleaks y trivy reales sobre repositorios temporales.
-- **End-to-end de la Action**: **no hay un test automatizado**. La validación se hizo **a mano**, corriendo la Action real (release `v0.1.0`) contra un Pull Request real en `pipelineguard-demo-vulnerable-app`. Esa corrida encontró el bug `-f` vs `-F` de `comment.sh` (ver `docs/action-comment.md`). Con `v1.0.0` se repitió a mano en el mismo repo demo (runner `ubuntu-latest`, linux/amd64, `action@v1` sin input `version`): resolución de `v1` a `v1.0.0`, descarga con checksum verificado, gitleaks y trivy reales, subida de SARIF, comentario en el PR y fallo del gate con exit `1`. No se validaron Windows ni macOS, PRs desde forks, repos privados sin GitHub Advanced Security, ni repos con muchos hallazgos. Automatizar esa prueba sigue pendiente.
+- **Integración (Go)**: `cmd/pipelineguard/*integration_test.go` (build tag `integration`; en CI, en Linux, Windows y macOS) corre el flujo completo con gitleaks y trivy reales sobre repositorios temporales.
+- **End-to-end de la Action**: **no hay un test automatizado**. La validación se hizo **a mano**, corriendo la Action real (release `v0.1.0`) contra un Pull Request real en `pipelineguard-demo-vulnerable-app`. Esa corrida encontró el bug `-f` vs `-F` de `comment.sh` (ver `docs/action-comment.md`). Con `v1.0.0` se repitió a mano en el mismo repo demo (runner `ubuntu-latest`, linux/amd64, `action@v1` sin input `version`): resolución de `v1` a `v1.0.0`, descarga con checksum verificado, gitleaks y trivy reales, subida de SARIF, comentario en el PR y fallo del gate con exit `1`. No se validó la Action en Windows ni macOS, ni con PRs desde forks, repos privados sin GitHub Advanced Security, ni repos con muchos hallazgos. Automatizar esa prueba sigue pendiente.
 - **CI del propio proyecto**: `ci.yml` corre build + `go vet` + `gofmt` + tests, `golangci-lint`, `govulncheck`, y `shellcheck` + `bats`, en cada PR y push a `main`, con `GITHUB_TOKEN` de solo lectura (ver `docs/ci-cd.md`). Aparte, `self-scan.yml` hace *dogfooding*: corre la Action del propio PR (`uses: ./action`) con el último binario publicado (`version: v1`) sobre el repo, en modo informativo; no prueba el código Go del PR.
 
 ## 11. Release y versionado
@@ -184,7 +185,7 @@ severity_weights:
 - Tag flotante `v1` apuntando siempre al último release de la serie 1.x, para que los usuarios puedan fijar `uses: CamiloUrrea/PipelineGuard/action@v1`. Desde v1.1.0, el binario sigue a la versión de la Action: `@v1` instala el último `1.x` y `@v1.1.0` exactamente `v1.1.0` (`inputs.version || github.action_ref`, ver `docs/action.md`). En `v1.0.x`, `@v1.0.0` instala igualmente el último `1.x`.
 - Flujo completo automatizado en `.github/workflows/release.yml`: GoReleaser (build matrix multiplataforma → checksums → changelog → publicación del GitHub Release) y, solo si GoReleaser tuvo éxito, el step **`Update floating major version tag`**, que deriva el major del tag (`v1.0.0` → `v1`) y hace `git tag -fa` + `git push --force` de ese tag mayor sobre el commit recién publicado (ver `docs/ci-cd.md`). El tag mayor lo mueve ese step, no GoReleaser.
 - Pre-releases (`v1.1.0-rc.1`, cualquier tag que no sea `vX.Y.Z` limpio) **no** mueven el tag flotante, y `install.sh` tampoco las elige al resolver `v1`. Sí se pueden instalar pidiéndolas explícitamente (`version: v1.1.0-rc.1`, o fijando la Action a ese tag con v1.1.0); GoReleaser las publica como *pre-release* (`prerelease: auto`).
-- Hoy `checksums.txt` **no** va firmado. La firma de binarios con cosign es roadmap **v1.4**.
+- Hoy `checksums.txt` **no** va firmado. La firma de binarios con cosign está planeada, sin versión asignada.
 
 ## 12. Roadmap resumido
 
@@ -193,5 +194,5 @@ severity_weights:
 | v1.0 | gitleaks + trivy, modo informativo, comentario en PR + SARIF |
 | v1.1 | publicada: el binario sigue a la versión de la Action; SARIF y comentario como integraciones opcionales; reporte en el resumen del job |
 | v1.2 | `pipelineguard check` en local; claves nuevas y antiguas por separado (`fail_on`, por commit, solo en PRs); `ignore_paths` (aplicado) |
-| v1.3 | `check`: claves privadas en variables públicas del navegador; `init` y hook pre-push (claves nuevas); `accept` (hallazgos aceptados con motivo y vencimiento); soporte IaC (Checkov/tfsec) |
-| v1.4 | firma de binarios con cosign |
+| v1.3 | `check`: claves privadas en variables públicas del navegador; `init` y hook pre-push (claves nuevas); `accept` (hallazgos aceptados con motivo y vencimiento); claves de merges o que ocultaba la configuración de git; pruebas en Windows y macOS |
+| Sin versión | firma de binarios con cosign |

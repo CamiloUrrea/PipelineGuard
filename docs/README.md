@@ -35,3 +35,4 @@ PipelineGuard es una herramienta en Go que orquesta escáneres de seguridad
 - [Bloque 28] Claves privadas en variables públicas del navegador (`pipelineguard check`, v1.3) — ver docs/check.md
 - [Bloque 29] `pipelineguard init` y el hook pre-push que revisa las claves nuevas de cada push (v1.3) — ver docs/init.md
 - [Bloque 30] `pipelineguard accept` y `.pipelineguard-accepted.yml`: aceptar hallazgos con motivo y fecha (v1.3) — ver docs/accept.md
+- [Bloque 31] Búsqueda de bugs previa a la v1.3: claves ocultas por la configuración de git, avisos de submódulos y de configuración, CI en Windows y macOS — ver docs/scanners.md, docs/config.md y docs/ci-cd.md

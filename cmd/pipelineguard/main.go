@@ -143,7 +143,7 @@ func newRootCmd() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:           "pipelineguard",
-		Short:         "Orquesta escáneres de seguridad y consolida sus hallazgos en un reporte unificado",
+		Short:         "Busca claves expuestas y dependencias vulnerables con gitleaks y trivy",
 		Version:       version,
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
