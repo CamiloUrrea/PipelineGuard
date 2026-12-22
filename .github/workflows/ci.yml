@@ -63,6 +63,20 @@ jobs:
       - name: Test
         run: go test ./... -count=1
 
+      # Real pushes through the hook: Git for Windows runs it with its own sh.
+      - name: Install gitleaks
+        run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
+
+      - name: Install trivy
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b "$RUNNER_TEMP/bin" v0.72.0
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+
+      - name: Integration tests
+        run: go test -tags integration ./cmd/pipelineguard/ -count=1
+
   integration:
     name: Integration tests (real gitleaks and trivy)
     runs-on: ubuntu-latest
