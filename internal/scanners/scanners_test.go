@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -230,11 +231,79 @@ func TestGitleaksDiffArgs_AlwaysRedacts(t *testing.T) {
 		gitleaksDiffArgs("--staged")("/tmp/r.json"))
 }
 
-func TestSilenceCRLFWarnings_KeepsExistingGitConfig(t *testing.T) {
+func TestGitleaksGitEnv_KeepsExistingGitConfig(t *testing.T) {
 	t.Setenv("GIT_CONFIG_COUNT", "2")
-	assert.Equal(t,
-		[]string{"GIT_CONFIG_COUNT=3", "GIT_CONFIG_KEY_2=core.safecrlf", "GIT_CONFIG_VALUE_2=false"},
-		silenceCRLFWarnings())
+	env := gitleaksGitEnv()
+	assert.Contains(t, env, "GIT_CONFIG_KEY_2=core.safecrlf")
+	assert.Contains(t, env, "GIT_CONFIG_VALUE_2=false")
+	// Existing entries 0 and 1 are never overwritten.
+	for _, e := range env {
+		assert.NotContains(t, e, "GIT_CONFIG_KEY_0=")
+		assert.NotContains(t, e, "GIT_CONFIG_KEY_1=")
+	}
 	t.Setenv("GIT_CONFIG_COUNT", "")
-	assert.Contains(t, silenceCRLFWarnings(), "GIT_CONFIG_COUNT=1")
+	assert.Contains(t, gitleaksGitEnv(), "GIT_CONFIG_KEY_0=core.safecrlf")
+}
+
+func TestGitleaksGitEnv_TurnsColourOff(t *testing.T) {
+	// With color.diff=always git colours the diff and gitleaks finds nothing.
+	env := strings.Join(gitleaksGitEnv(), "\n")
+	assert.Contains(t, env, "=color.ui\n")
+	assert.Contains(t, env, "=color.diff\n")
+	assert.Contains(t, env, "GIT_CONFIG_VALUE_1=false")
+	assert.Contains(t, env, "GIT_CONFIG_VALUE_2=false")
+}
+
+// gitInDir initialises a repository with the given object format in a new dir
+// and makes it the current directory.
+func gitInDir(t *testing.T, format string) {
+	t.Helper()
+	dir := t.TempDir()
+	out, err := exec.Command("git", "init", "-q", "--object-format="+format, dir).CombinedOutput()
+	if err != nil {
+		t.Skipf("git cannot init a %s repository: %s", format, out)
+	}
+	t.Chdir(dir)
+}
+
+func TestEmptyTreeID(t *testing.T) {
+	// Fixed by git for each object format; the repository has no commits.
+	for format, want := range map[string]string{
+		"sha1":   "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+		"sha256": "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+	} {
+		gitInDir(t, format)
+		assert.Equal(t, want, emptyTreeID(), format)
+		assert.Contains(t, gitleaksGitEnv(), "GIT_ATTR_SOURCE="+want, format)
+	}
+}
+
+func TestEmptyTreeID_GitFailureLeavesTheVariableOut(t *testing.T) {
+	// git hash-object also works outside a repository (with SHA-1), so make git
+	// itself unavailable.
+	t.Setenv("PATH", t.TempDir())
+	assert.Empty(t, emptyTreeID())
+	for _, e := range gitleaksGitEnv() {
+		assert.NotContains(t, e, "GIT_ATTR_SOURCE", "left out so gitleaks fails as it does today")
+	}
+}
+
+func TestStripANSI(t *testing.T) {
+	assert.Equal(t, "7:08PM ERR boom", stripANSI("\x1b[90m7:08PM\x1b[0m \x1b[31mERR\x1b[0m boom"))
+	assert.Equal(t, "link", stripANSI("\x1b]8;;https://example.invalid\x1b\\link\x1b]8;;\x07"))
+	assert.Equal(t, "plain", stripANSI("plain"))
+}
+
+func TestRunGitleaks_ErrorsHaveNoANSICodes(t *testing.T) {
+	self, err := os.Executable()
+	require.NoError(t, err)
+	restore := gitleaksBinary
+	gitleaksBinary = self
+	t.Cleanup(func() { gitleaksBinary = restore })
+
+	t.Setenv(fakeStderrEnv, "\x1b[90m7:08PM\x1b[0m \x1b[31mERR\x1b[0m error=\"stderr is not empty\"")
+	_, err = RunGitleaks()
+	require.Error(t, err, "the marker must still be found behind the colours")
+	assert.NotContains(t, err.Error(), "\x1b")
+	assert.Contains(t, err.Error(), "7:08PM ERR")
 }

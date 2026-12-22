@@ -3,6 +3,7 @@ package accept
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -117,7 +118,7 @@ func TestLoad_RefusesSymlink(t *testing.T) {
 	target := filepath.Join(dir, "real.yml")
 	require.NoError(t, os.WriteFile(target, []byte(valid), 0o644))
 	link := filepath.Join(dir, FileName)
-	require.NoError(t, os.Symlink(target, link))
+	symlink(t, target, link)
 	_, err := Load(link, now)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "enlaces simbólicos")
@@ -242,7 +243,9 @@ func TestAdd_CreatesTheFile(t *testing.T) {
 	assert.Equal(t, []Entry{newEntry("pg-1a2b3c4d", "gitleaks:a", "gitleaks:b")}, set.Entries())
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	if runtime.GOOS != "windows" { // Windows has no permission bits to compare
+		assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	}
 }
 
 func TestAdd_KeepsEntriesAndComments(t *testing.T) {
@@ -372,7 +375,7 @@ func TestAdd_RefusesSymlinks(t *testing.T) {
 	target := filepath.Join(dir, "elsewhere.yml")
 	require.NoError(t, os.WriteFile(target, []byte("untouched\n"), 0o644))
 	link := filepath.Join(dir, FileName)
-	require.NoError(t, os.Symlink(target, link))
+	symlink(t, target, link)
 
 	_, err := Add(link, newEntry("pg-1a2b3c4d", "file:a"), now)
 	require.Error(t, err)
@@ -385,7 +388,7 @@ func TestAdd_RefusesSymlinks(t *testing.T) {
 	dangling := filepath.Join(dir, "sub")
 	require.NoError(t, os.Mkdir(dangling, 0o755))
 	link2 := filepath.Join(dangling, FileName)
-	require.NoError(t, os.Symlink(filepath.Join(dir, "does-not-exist"), link2))
+	symlink(t, filepath.Join(dir, "does-not-exist"), link2)
 	_, err = Add(link2, newEntry("pg-1a2b3c4d", "file:a"), now)
 	require.Error(t, err, "a dangling symlink is not a missing file")
 	assert.NoFileExists(t, filepath.Join(dir, "does-not-exist"))
@@ -403,6 +406,9 @@ func TestAdd_LeavesNoTemporaryFiles(t *testing.T) {
 }
 
 func TestAdd_KeepsTheFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no permission bits")
+	}
 	path := write(t, valid)
 	require.NoError(t, os.Chmod(path, 0o600))
 	_, err := Add(path, newEntry("pg-aaaaaaaa", "file:a"), now)
@@ -417,4 +423,16 @@ func TestLines(t *testing.T) {
 	assert.Equal(t, "3 hallazgo(s) aceptado(s) en .pipelineguard-accepted.yml.", AcceptedLine(3))
 	assert.Empty(t, ExpiredLine(0))
 	assert.Contains(t, ExpiredLine(2), "2 aceptación(es)")
+}
+
+// symlink creates a symlink, or skips the test where that needs a privilege the
+// machine does not give (Windows without developer mode).
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create symlinks on this Windows machine: %v", err)
+		}
+		require.NoError(t, err)
+	}
 }

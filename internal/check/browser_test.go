@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -333,7 +334,7 @@ func TestReadProjectFile(t *testing.T) {
 	require.NoError(t, os.WriteFile("big.ts", make([]byte, maxBrowserFileSize+1), 0o644))
 	require.NoError(t, os.WriteFile("edge.ts", make([]byte, maxBrowserFileSize), 0o644))
 	require.NoError(t, os.Mkdir("dir.ts", 0o755))
-	require.NoError(t, os.Symlink("ok.ts", "link.ts"))
+	symlink(t, "ok.ts", "link.ts")
 
 	data, err := ReadProjectFile("ok.ts")
 	require.NoError(t, err)
@@ -348,4 +349,16 @@ func TestReadProjectFile(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotRegular)
 	_, err = ReadProjectFile(filepath.Join("nope", "a.ts"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// symlink creates a symlink, or skips the test where that needs a privilege the
+// machine does not give (Windows without developer mode).
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create symlinks on this Windows machine: %v", err)
+		}
+		require.NoError(t, err)
+	}
 }

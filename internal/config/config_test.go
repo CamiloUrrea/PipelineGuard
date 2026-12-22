@@ -200,3 +200,48 @@ func TestLoad_FailOn(t *testing.T) {
 		assert.Contains(t, err.Error(), "fail_on")
 	}
 }
+
+func TestWarnings_UnknownKeysWithLineAndSuggestion(t *testing.T) {
+	path := writeConfig(t, "enforce: true\nfail_treshold: HIGH\nignore_path:\n  - x/\nscanners:\n  gitleks: true\n  trivy: false\nfoo: 1\n")
+
+	got := Warnings(path)
+
+	require.Len(t, got, 4)
+	assert.Contains(t, got[0], "línea 2")
+	assert.Contains(t, got[0], "`fail_treshold`")
+	assert.Contains(t, got[0], "¿Quisiste decir `fail_threshold`?")
+	assert.Contains(t, got[1], "línea 3")
+	assert.Contains(t, got[1], "¿Quisiste decir `ignore_paths`?")
+	assert.Contains(t, got[2], "línea 6")
+	assert.Contains(t, got[2], "`scanners.gitleks`")
+	assert.Contains(t, got[2], "¿Quisiste decir `scanners.gitleaks`?")
+	assert.Contains(t, got[3], "`foo`")
+	assert.NotContains(t, got[3], "Quisiste", "nothing known is close to foo")
+}
+
+func TestWarnings_KnownKeysAndFreeWeightsAreQuiet(t *testing.T) {
+	path := writeConfig(t, "scanners: {gitleaks: true, trivy: true, semgrep: false}\nenforce: false\nfail_threshold: HIGH\nfail_on: new\nignore_paths: [a/]\nseverity_weights:\n  CRITICAL: 10\n  whatever: 1\n")
+	assert.Empty(t, Warnings(path))
+}
+
+func TestWarnings_NoFileOrBrokenYAMLIsLoadsJob(t *testing.T) {
+	assert.Empty(t, Warnings(filepath.Join(t.TempDir(), "missing.yml")))
+	assert.Empty(t, Warnings(writeConfig(t, "a: [unclosed\n")))
+	assert.Empty(t, Warnings(writeConfig(t, "")))
+	assert.Empty(t, Warnings(writeConfig(t, "- a\n- b\n")))
+}
+
+func TestWarnings_NeverShowsValuesOrControlCharacters(t *testing.T) {
+	path := writeConfig(t, "\"bad\\u001b[31mkey\": supersecretvalue\n")
+	got := Warnings(path)
+	require.Len(t, got, 1)
+	assert.NotContains(t, got[0], "supersecretvalue")
+	assert.NotContains(t, got[0], "\x1b")
+}
+
+func TestWarnings_LoadStillAcceptsTheFile(t *testing.T) {
+	path := writeConfig(t, "fail_treshold: HIGH\n")
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultConfig(), cfg)
+}

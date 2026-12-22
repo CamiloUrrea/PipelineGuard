@@ -91,6 +91,26 @@ func TestEscapeTableCell(t *testing.T) {
 	assert.Equal(t, `path A\|path B`, escapeTableCell("path A|path B"))
 	assert.Equal(t, `\|a\|\|b\|`, escapeTableCell("|a||b|"))
 	assert.Equal(t, "", escapeTableCell(""))
+	assert.Equal(t, "a b c d e", escapeTableCell("a\nb\rc\td\x1be"), "line breaks and control characters become a space")
+	assert.Equal(t, "ñandú ✓", escapeTableCell("ñandú ✓"))
+}
+
+func TestGenerateMarkdown_FileNameWithALineBreakKeepsTheTable(t *testing.T) {
+	findings := []parsers.Finding{
+		{Tool: "gitleaks", Severity: "CRITICAL", File: "evil\nname|x.py", Line: 1, Rule: "r", Message: "m"},
+	}
+
+	out := GenerateMarkdown(findings, 10, map[string]int{"CRITICAL": 1}, nil)
+
+	rows := 0
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "name") {
+			rows++
+			assert.True(t, strings.HasPrefix(line, "| CRITICAL |"), "the whole row stays on one line: %q", line)
+			assert.Contains(t, line, `evil name\|x.py:1`)
+		}
+	}
+	assert.Equal(t, 1, rows)
 }
 
 // countUnescapedPipes counts the "|" characters in line that are real column

@@ -96,6 +96,33 @@ func runApp(
 	return exitCode(nil, result.ShouldFail)
 }
 
+// warnUnknownKeys tells on stderr which keys of the configuration file are
+// ignored. The file is still accepted: it is only a warning.
+func warnUnknownKeys(path string, stderr io.Writer) {
+	for _, w := range config.Warnings(path) {
+		_, _ = fmt.Fprintf(stderr, "pipelineguard: aviso: %s\n", w)
+	}
+}
+
+// warnGitleaksConfig tells on stderr that gitleaks has no rules. The root command
+// only warns, so that upgrading never changes the result of an existing pipeline.
+func warnGitleaksConfig(dir string, stderr io.Writer) {
+	if err := scanners.GitleaksConfigProblem(dir); err != nil {
+		_, _ = fmt.Fprintf(stderr, "pipelineguard: aviso: %s\n", err)
+	}
+}
+
+// loadConfigWarning is config.Load that also warns about unknown keys.
+func loadConfigWarning(stderr io.Writer) func(string) (config.Config, error) {
+	return func(path string) (config.Config, error) {
+		cfg, err := config.Load(path)
+		if err == nil {
+			warnUnknownKeys(path, stderr)
+		}
+		return cfg, err
+	}
+}
+
 // baseRefEnv is set by GitHub, only on pull_request events, to the name of the
 // branch the pull request targets. It is empty everywhere else.
 const baseRefEnv = "GITHUB_BASE_REF"
@@ -125,7 +152,8 @@ func newRootCmd() *cobra.Command {
 			writeFile := func(path string, data []byte) error {
 				return os.WriteFile(path, data, 0o644)
 			}
-			code := runApp(cfgPath, sarifOutPath, config.Load, realOrchestrator, writeFile, os.Stdout, os.Stderr)
+			warnGitleaksConfig(".", os.Stderr)
+			code := runApp(cfgPath, sarifOutPath, loadConfigWarning(os.Stderr), realOrchestrator, writeFile, os.Stdout, os.Stderr)
 			os.Exit(code)
 			return nil
 		},

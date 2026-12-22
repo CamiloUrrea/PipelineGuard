@@ -110,6 +110,28 @@ solo aparece como "revisada, sin problemas" si se revisó completa. Los límites
 conocidos (clon superficial, escáner desactivado, dependencias sin lockfile) se
 listan sin cambiar el código de salida. Un fallo sale con `2`.
 
+## Lo que `check` no revisa
+
+Se dice aquí y, en lo que se puede saber, en el propio reporte:
+
+- **Submódulos.** git solo guarda de ellos un id de commit, así que su contenido
+  no se revisa. Si hay, "No se pudo revisar" nombra hasta 3 y dice que ejecutes
+  `pipelineguard check` dentro de cada uno. No aparecen si `ignore_paths` los
+  cubre todos.
+- **Archivos binarios**, y eso incluye texto guardado como UTF-16 (PowerShell 5
+  lo hace con `>`): gitleaks no ve claves dentro de ellos.
+- **Mensajes de commit ni de etiquetas (tags)**: solo se revisa el contenido de
+  los archivos.
+- **Un `.gitleaks.toml` sin reglas** (por ejemplo, solo `[allowlist]`) hace que
+  gitleaks no busque nada. `check` lo marca como fallo, con `[extend]` y
+  `useDefault = true` como arreglo (ver `docs/scanners.md`).
+- **`.gitattributes`**: se ignora para gitleaks (git 2.43 o más; ver
+  `docs/scanners.md` por sus límites).
+
+Fuera de un repositorio, o dentro de `.git` o de uno bare, `check` dice solo eso
+con nuestras palabras; cualquier otro error de git (por ejemplo "dubious
+ownership") conserva el detalle, porque lo necesitas.
+
 ## Privacidad
 
 - El código no sale del equipo.

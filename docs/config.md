@@ -39,6 +39,19 @@ compartido del paquete `scoring`.
 
 En cualquier caso de error, el `Config` devuelto es el valor cero (`Config{}`).
 
+### `Warnings(path string) []string`
+
+`Load` acepta claves que no conoce y las ignora, así que un error de escritura
+como `fail_treshold` o `ignore_path` hacía creer que un ajuste estaba activo.
+`Warnings` lee el archivo y lista, en español, cada clave desconocida con su
+línea y, si se parece a una conocida (distancia de edición de 2 o menos), «¿Quisiste
+decir `fail_threshold`?». También revisa las claves dentro de `scanners`
+(`scanners.gitleks`). Las claves de `severity_weights` son libres. Nunca muestra
+valores, y un archivo ausente o inválido no da avisos (eso lo informa `Load`).
+
+El archivo se sigue aceptando: es un aviso en stderr, nunca un error. Lo imprimen
+el comando raíz, `check`, `accept` y `pre-push`.
+
 ## Esquema de `.pipelineguard.yml`
 
 ```yaml

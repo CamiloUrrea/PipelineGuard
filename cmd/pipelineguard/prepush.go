@@ -32,6 +32,9 @@ type prePushDeps struct {
 	// gitleaks scans the commits `git log <logOpts>` lists.
 	gitleaks func(logOpts string) ([]byte, error)
 	chdir    func(string) error
+	// gitleaksConfig, when not nil, reports a gitleaks configuration without
+	// rules (see scanners.GitleaksConfigProblem). It runs at the repository root.
+	gitleaksConfig func() error
 	// loadAccepted and now are optional: by default the file is read from disk
 	// and the clock is time.Now.
 	loadAccepted func(path string, now time.Time) (*accept.Set, error)
@@ -101,6 +104,11 @@ func runPrePush(remote string, stdin io.Reader, deps prePushDeps, stderr io.Writ
 		return 0
 	}
 
+	if deps.gitleaksConfig != nil {
+		if err := deps.gitleaksConfig(); err != nil {
+			return toolFailure(err)
+		}
+	}
 	raw, err := deps.gitleaks(logOpts)
 	if err != nil {
 		return toolFailure(err)
@@ -172,9 +180,11 @@ func newPrePushCmd() *cobra.Command {
 		RunE: func(_ *cobra.Command, args []string) error {
 			deps := prePushDeps{
 				repo:       new(gitrepo.Repo),
-				loadConfig: config.Load,
+				loadConfig: loadConfigWarning(os.Stderr),
 				gitleaks:   scanners.RunGitleaksLog,
 				chdir:      os.Chdir,
+
+				gitleaksConfig: func() error { return scanners.GitleaksConfigProblem(".") },
 			}
 			os.Exit(runPrePush(args[0], os.Stdin, deps, os.Stderr))
 			return nil

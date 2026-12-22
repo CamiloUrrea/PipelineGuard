@@ -10,6 +10,7 @@ import (
 
 	"pipelineguard/internal/config"
 	"pipelineguard/internal/gitrepo"
+	"pipelineguard/internal/scanners"
 )
 
 type fakePushRepo struct {
@@ -146,4 +147,34 @@ func TestPrePush_ManyPlacesAreTruncated(t *testing.T) {
 
 func TestPrePushCmdIsHidden(t *testing.T) {
 	assert.True(t, newPrePushCmd().Hidden)
+}
+
+func TestPrePush_GitleaksConfigWithoutRulesStopsThePush(t *testing.T) {
+	var stderr bytes.Buffer
+	deps := prePushDeps{
+		repo:           &fakePushRepo{logOpts: "tip ^base"},
+		loadConfig:     func(string) (config.Config, error) { return config.DefaultConfig(), nil },
+		gitleaks:       neverScan(t),
+		chdir:          func(string) error { return nil },
+		gitleaksConfig: func() error { return scanners.ErrGitleaksConfigWithoutRules },
+	}
+
+	code := runPrePush("origin", strings.NewReader(pushLine), deps, &stderr)
+
+	assert.Equal(t, 2, code, "a tool failure, never 'nothing found'")
+	assert.Contains(t, stderr.String(), "no se revisó nada")
+	assert.Contains(t, stderr.String(), "useDefault = true")
+	assert.Contains(t, stderr.String(), "--no-verify")
+}
+
+func TestPrePush_GitleaksConfigIsNotCheckedWithoutNewCommits(t *testing.T) {
+	var stderr bytes.Buffer
+	deps := prePushDeps{
+		repo:           &fakePushRepo{empty: true},
+		loadConfig:     func(string) (config.Config, error) { return config.DefaultConfig(), nil },
+		gitleaks:       neverScan(t),
+		chdir:          func(string) error { return nil },
+		gitleaksConfig: func() error { t.Fatal("nothing to scan"); return nil },
+	}
+	assert.Equal(t, 0, runPrePush("origin", strings.NewReader(pushLine), deps, &stderr))
 }

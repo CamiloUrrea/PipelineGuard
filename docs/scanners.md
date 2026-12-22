@@ -43,6 +43,58 @@ y eso rompería el parseo JSON.
 las funciones puras `gitleaksArgs(logOpts)` / `trivyArgs(reportPath)`, que
 los tests comprueban literalmente.
 
+### gitleaks: lo que git le entrega (`gitleaksGitEnv`)
+
+gitleaks lee el diff que le da `git`, y la configuración del usuario puede
+cambiar ese diff sin que nada falle: gitleaks entiende menos y devuelve `[]`.
+Por eso los procesos de git de gitleaks corren con este entorno (se **añade** a
+lo que ya hubiera en `GIT_CONFIG_COUNT`):
+
+| Entorno | Evita |
+|---|---|
+| `core.safecrlf=false` | los avisos de CRLF en stderr, con los que gitleaks deja de leer |
+| `color.ui=false` y `color.diff=false` | un diff con colores (`always` en tu configuración) que gitleaks no entiende y da por vacío |
+| `GIT_ATTR_SOURCE=<árbol vacío>` | que un `.gitattributes` con `-diff`, `binary` o `diff=<driver>` oculte el contenido de un archivo |
+| `core.attributesFile=<dispositivo nulo>` (no en Windows) | lo mismo, desde un archivo de atributos global |
+
+El id del árbol vacío depende del formato de objetos (SHA-1 o SHA-256), así que
+se pide a git (`git hash-object -t tree --stdin` con entrada vacía) en cada
+ejecución. Si git no lo da, la variable se omite y gitleaks falla como antes.
+git detecta igualmente los binarios reales por su contenido.
+
+Límites:
+
+- `GIT_ATTR_SOURCE` existe desde **git 2.43**; con una versión anterior se
+  ignora y un `.gitattributes` con `-diff` puede seguir ocultando archivos.
+- `.git/info/attributes` no se puede anular: un `-diff` ahí sigue ocultando.
+- En Windows no se anula el archivo de atributos global (no está comprobado que
+  `NUL` sirva ahí).
+
+### gitleaks: un `.gitleaks.toml` sin reglas
+
+Un `.gitleaks.toml` con solo una lista de excepciones (`[allowlist]`) deja a
+gitleaks **sin ninguna regla**: no busca nada y devuelve `[]`. Es un error muy
+común de quien solo quería excluir algo. `GitleaksConfigProblem(dir)` lo
+detecta con una lectura de texto tolerante (ignora comentarios, sin dependencia
+de TOML): hace falta `[[rules]]` o `[extend]` con `useDefault = true` (o con
+`path`/`url`). Si no, el arreglo es:
+
+```toml
+[extend]
+useDefault = true
+```
+
+`pipelineguard check` lo muestra como "no se pudo revisar" (sale con `2`) y el
+hook `pre-push` detiene el push con el mismo texto. **El comando raíz (la
+Action) solo avisa en stderr**, para no cambiar el resultado de quien ya lo usa. Si
+`GITLEAKS_CONFIG` o `GITLEAKS_CONFIG_TOML` están definidas no se comprueba nada,
+y un archivo ilegible se deja a gitleaks.
+
+### Los registros de los escáneres
+
+Los registros de gitleaks y trivy traen códigos de color ANSI. Al construir los
+errores se quitan (`stripANSI`), para que no aparezcan como `[90m7:08PM[0m`.
+
 ### gitleaks: `--redact`
 
 Sin este flag, el reporte temporal contiene la clave completa (`Secret` y

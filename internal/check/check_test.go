@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"pipelineguard/internal/config"
+	"pipelineguard/internal/gitrepo"
 	"pipelineguard/internal/parsers"
 	"pipelineguard/internal/scanners"
 )
@@ -17,6 +18,8 @@ import (
 type fakeRepo struct {
 	shallow            bool
 	tracked, untracked []string
+	gitlinks           []string
+	gitlinksErr        error
 	err                error
 }
 
@@ -27,6 +30,7 @@ func (r fakeRepo) CurrentLine(_, commit string, line int) (int, bool, error) {
 func (r fakeRepo) Files() (tracked, untracked []string, err error) {
 	return r.tracked, r.untracked, r.err
 }
+func (r fakeRepo) Gitlinks() ([]string, error)            { return r.gitlinks, r.gitlinksErr }
 func (r fakeRepo) WorktreeIndex() (string, func(), error) { return "index", func() {}, r.err }
 
 func returns(raw string) func() ([]byte, error) {
@@ -335,4 +339,95 @@ func TestRun_NothingIgnoredLeavesTheTextUnchanged(t *testing.T) {
 func TestRun_InvalidIgnorePathsIsAFailureNotASilentSkip(t *testing.T) {
 	res := Run(ignoring("!x"), goProject, cleanScanners())
 	assert.True(t, res.Failed())
+}
+
+func TestRun_SubmodulesAreAGap(t *testing.T) {
+	repo := fakeRepo{tracked: []string{"go.mod"}, gitlinks: []string{"libs/a", "libs/b", "libs/c", "libs/d", "libs/e"}}
+
+	res := Run(config.DefaultConfig(), repo, cleanScanners())
+
+	require.Len(t, res.Gaps, 1)
+	gap := res.Gaps[0]
+	assert.False(t, gap.Failed, "a known limit, not a failed step")
+	assert.Contains(t, gap.Why, "libs/a, libs/b, libs/c y 2 más")
+	assert.NotContains(t, gap.Why, "libs/d")
+	assert.Contains(t, gap.Why, "pipelineguard check")
+	assert.Contains(t, gap.Why, "dentro de cada uno")
+	assert.Contains(t, Text(res), "submódulos")
+}
+
+func TestRun_NoSubmodulesNothingIsSaid(t *testing.T) {
+	res := Run(config.DefaultConfig(), goProject, cleanScanners())
+	assert.Empty(t, res.Gaps)
+}
+
+func TestRun_SubmodulesCoveredByIgnorePathsAreNotMentioned(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.IgnorePaths = []string{"libs/"}
+	repo := fakeRepo{tracked: []string{"go.mod"}, gitlinks: []string{"libs/a", "libs/b"}}
+	assert.Empty(t, Run(cfg, repo, cleanScanners()).Gaps)
+
+	// Only some of them: the others are still named.
+	cfg.IgnorePaths = []string{"libs/a"}
+	res := Run(cfg, repo, cleanScanners())
+	require.Len(t, res.Gaps, 1)
+	assert.Contains(t, res.Gaps[0].Why, "libs/b")
+	assert.NotContains(t, res.Gaps[0].Why, "libs/a")
+}
+
+func TestRun_SubmoduleListingFailureIsAFailedGap(t *testing.T) {
+	repo := fakeRepo{tracked: []string{"go.mod"}, gitlinksErr: errors.New("boom")}
+	res := Run(config.DefaultConfig(), repo, cleanScanners())
+	require.Len(t, res.Gaps, 1)
+	assert.True(t, res.Gaps[0].Failed)
+}
+
+func TestRun_GitleaksConfigWithoutRulesIsAFailedGapAndGitleaksDoesNotRun(t *testing.T) {
+	sc := cleanScanners()
+	sc.GitleaksConfig = func() error { return scanners.ErrGitleaksConfigWithoutRules }
+	ran := false
+	sc.GitleaksHistory = func() ([]byte, error) { ran = true; return []byte("[]"), nil }
+
+	res := Run(config.DefaultConfig(), goProject, sc)
+
+	assert.False(t, ran, "its answer would be empty for the wrong reason")
+	assert.True(t, res.Failed())
+	assert.Equal(t, []string{areaHistory, areaPending}, gapNames(res))
+	for _, g := range res.Gaps {
+		assert.True(t, g.Failed)
+		assert.Contains(t, g.Why, "useDefault = true")
+	}
+	assert.NotContains(t, res.Clean, areaHistory)
+	assert.Contains(t, res.Clean, areaFiles, "the other areas still run")
+	assert.Contains(t, res.Clean, areaDeps)
+}
+
+func TestRun_GitleaksConfigIsNotCheckedWhenGitleaksIsOff(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Scanners.Gitleaks = false
+	sc := cleanScanners()
+	sc.GitleaksConfig = func() error { t.Fatal("must not run"); return nil }
+	Run(cfg, goProject, sc)
+}
+
+func TestRun_NotARepositoryShowsOnlyOurSentence(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err      error
+		contains string
+		not      string
+	}{
+		"not a repository": {gitrepo.ErrNotRepository, "git init", "exit status"},
+		"bare":             {gitrepo.ErrNoWorkTree, "sin carpeta de trabajo", "git init"},
+		"other":            {errors.New("finding the repository root: git rev-parse: exit status 128 (stderr: dubious ownership)"), "dubious ownership", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := Run(config.DefaultConfig(), fakeRepo{err: tc.err}, cleanScanners())
+			require.NotEmpty(t, res.Gaps)
+			assert.Contains(t, res.Gaps[0].Why, tc.contains)
+			if tc.not != "" {
+				assert.NotContains(t, res.Gaps[0].Why, tc.not)
+			}
+			assert.True(t, res.Gaps[0].Failed)
+		})
+	}
 }

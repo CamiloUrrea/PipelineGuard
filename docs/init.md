@@ -95,6 +95,12 @@ En `init`, `0` es "hecho" y `2` "no se pudo hacer lo pedido".
   `PATH` (en ese caso avisa).
 - Solo mira los commits que el push añade. Lo que ya está en el remoto se revisa
   con `pipelineguard check` o con la Action.
+- **No revisa archivos binarios**, y eso incluye texto guardado como UTF-16
+  (PowerShell 5 lo hace con `>`), **ni mensajes de commit ni de etiquetas**: solo
+  el contenido de los archivos.
+- Un `.gitleaks.toml` sin reglas detiene el push (ver `docs/scanners.md`).
+- Fuera de un repositorio, o dentro de `.git` o de uno bare, `init` lo dice con
+  nuestras palabras; cualquier otro error de git conserva su detalle.
 
 ## Tests
 

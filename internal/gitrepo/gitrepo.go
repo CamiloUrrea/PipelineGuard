@@ -69,11 +69,41 @@ func (r *Repo) CommitsSince(base string) (map[string]bool, error) {
 	return commits, nil
 }
 
+// ErrNotRepository is returned by Root when the current directory is not inside
+// a git repository. Its text is for the user; git's own message is dropped.
+var ErrNotRepository = errors.New("esta carpeta no está dentro de un repositorio de git")
+
+// ErrNoWorkTree is returned by Root when the current directory is in a
+// repository that has no work tree to review: a bare repository or the .git
+// folder itself.
+var ErrNoWorkTree = errors.New("esta carpeta es un repositorio sin carpeta de trabajo (bare) o está dentro de .git: entra en la carpeta del proyecto")
+
+// classifyRootError recognises, from git's message in English, the two errors
+// that ErrNotRepository and ErrNoWorkTree describe. Any other message returns
+// nil, because its detail (for instance "dubious ownership") is what the user
+// needs.
+func classifyRootError(msg string) error {
+	switch {
+	case strings.Contains(msg, "not a git repository"):
+		return ErrNotRepository
+	case strings.Contains(msg, "must be run in a work tree"):
+		return ErrNoWorkTree
+	}
+	return nil
+}
+
 // Root returns the absolute path of the repository's top directory.
 func (r *Repo) Root() (string, error) {
 	if r.root == "" {
 		out, err := runGit("", "rev-parse", "--show-toplevel")
 		if err != nil {
+			// git's message depends on the user's language: ask again, only to
+			// classify the failure, in a way that can be recognised.
+			if _, probe := runGitEnv("", []string{"LC_ALL=C", "LANGUAGE=C"}, "rev-parse", "--show-toplevel"); probe != nil {
+				if known := classifyRootError(probe.Error()); known != nil {
+					return "", known
+				}
+			}
 			return "", fmt.Errorf("finding the repository root: %w", err)
 		}
 		r.root = strings.TrimRight(string(out), "\r\n")
@@ -98,6 +128,29 @@ func (r *Repo) Files() (tracked, untracked []string, err error) {
 		return nil, nil, fmt.Errorf("listing untracked files: %w", err)
 	}
 	return tracked, splitNUL(out), nil
+}
+
+// Gitlinks lists the submodules: the entries of the index with mode 160000, as
+// paths relative to the repository root. .gitmodules is not consulted, so a
+// submodule without it is listed too.
+func (r *Repo) Gitlinks() ([]string, error) {
+	root, err := r.Root()
+	if err != nil {
+		return nil, err
+	}
+	out, err := runGit(root, "ls-files", "-s", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("listing submodules: %w", err)
+	}
+	var links []string
+	// Each entry is "<mode> <object> <stage>\t<path>".
+	for _, entry := range splitNUL(out) {
+		info, path, ok := strings.Cut(entry, "\t")
+		if ok && strings.HasPrefix(info, "160000 ") {
+			links = append(links, path)
+		}
+	}
+	return links, nil
 }
 
 func splitNUL(out []byte) []string {

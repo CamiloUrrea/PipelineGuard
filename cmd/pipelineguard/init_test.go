@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -83,6 +84,38 @@ func TestInit_OutsideARepoIsAnError(t *testing.T) {
 
 	assert.Equal(t, 2, code)
 	assert.Contains(t, stderr, "repositorio de git")
+	assert.Contains(t, stderr, "git init")
+	for _, internals := range []string{"exit status", "rev-parse", "stderr"} {
+		assert.NotContains(t, stderr, internals, "only our own sentence")
+	}
+}
+
+func TestInit_BareRepositoryAndGitDirAreExplained(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	bare := filepath.Join(t.TempDir(), "bare.git")
+	gitIn(t, filepath.Dir(bare), "init", "-q", "--bare", bare)
+	t.Chdir(bare)
+
+	code, _, stderr := initRun(t, initOptions{})
+
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr, "carpeta de trabajo")
+	assert.NotContains(t, stderr, "exit status")
+}
+
+type failingRepo struct{ err error }
+
+func (f failingRepo) Root() (string, error)           { return "", f.err }
+func (f failingRepo) HooksDir() (string, bool, error) { return "", false, f.err }
+
+func TestInit_OtherGitErrorsKeepTheirDetail(t *testing.T) {
+	var out, errOut bytes.Buffer
+	repo := failingRepo{errors.New("finding the repository root: git rev-parse: exit status 128 (stderr: detected dubious ownership)")}
+
+	code := runInit(initOptions{}, repo, func(string) (string, error) { return "", nil }, &out, &errOut)
+
+	assert.Equal(t, 2, code)
+	assert.Contains(t, errOut.String(), "dubious ownership", "the person needs it")
 }
 
 func TestInit_ExistingConfigIsKept(t *testing.T) {
@@ -115,7 +148,7 @@ func TestInit_InvalidExistingConfigFailsButIsKept(t *testing.T) {
 func TestInit_ConfigSymlinkIsNeverFollowed(t *testing.T) {
 	dir := newGitRepo(t)
 	target := filepath.Join(t.TempDir(), "victim")
-	require.NoError(t, os.Symlink(target, filepath.Join(dir, ".pipelineguard.yml")))
+	symlink(t, target, filepath.Join(dir, ".pipelineguard.yml"))
 
 	code, _, _ := initRun(t, initOptions{})
 
@@ -158,7 +191,9 @@ func TestInit_HookInstallRefreshAndRemove(t *testing.T) {
 	require.Equal(t, 0, code, stderr)
 	info, err := os.Stat(hook)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
+	if runtime.GOOS != "windows" { // Windows has no permission bits to compare
+		assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
+	}
 	got, _ := os.ReadFile(hook)
 	assert.Equal(t, hookScript, string(got))
 
@@ -203,7 +238,7 @@ func TestInit_HookThatIsASymlinkIsForeign(t *testing.T) {
 	require.NoError(t, os.MkdirAll(hooks, 0o755))
 	target := filepath.Join(t.TempDir(), "real-hook")
 	require.NoError(t, os.WriteFile(target, []byte("#!/bin/sh\n"+hookMarker+"\n"), 0o755))
-	require.NoError(t, os.Symlink(target, filepath.Join(hooks, "pre-push")))
+	symlink(t, target, filepath.Join(hooks, "pre-push"))
 
 	code, _, _ := initRun(t, initOptions{hook: true})
 	assert.Equal(t, 2, code)
@@ -255,4 +290,16 @@ func TestHookScript(t *testing.T) {
 	assert.Contains(t, hookScript, "\n"+hookMarker+"\n")
 	assert.Contains(t, hookScript, `exec pipelineguard pre-push "$@"`)
 	assert.Contains(t, hookScript, "NO se revisó")
+}
+
+// symlink creates a symlink, or skips the test where that needs a privilege the
+// machine does not give (Windows without developer mode).
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create symlinks on this Windows machine: %v", err)
+		}
+		require.NoError(t, err)
+	}
 }
