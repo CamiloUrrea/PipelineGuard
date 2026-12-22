@@ -78,3 +78,11 @@ func TestParseGitleaks_AllFindingsAreCritical(t *testing.T) {
 		assert.Equal(t, "gitleaks", f.Tool)
 	}
 }
+
+func TestParseGitleaks_MergeConflictPath(t *testing.T) {
+	findings, err := ParseGitleaks([]byte(`[{"File": "./src/a.py", "Fingerprint": "c:./src/a.py:r:1"}]`))
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	assert.Equal(t, "src/a.py", findings[0].File)
+	assert.Equal(t, "c:./src/a.py:r:1", findings[0].Fingerprint, "gitleaks must recognise it in .gitleaksignore")
+}

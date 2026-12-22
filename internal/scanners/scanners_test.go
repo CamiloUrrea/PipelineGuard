@@ -173,8 +173,29 @@ func TestRunTrivy_Timeout(t *testing.T) {
 
 func TestGitleaksArgs(t *testing.T) {
 	assert.Equal(t,
-		[]string{"detect", "--redact", "--report-format", "json", "--report-path", "/tmp/r.json", "--no-banner"},
-		gitleaksArgs("/tmp/r.json"))
+		[]string{"detect", "--log-opts=--all", "--redact", "--report-format", "json", "--report-path", "/tmp/r.json", "--no-banner"},
+		gitleaksArgs("--all")("/tmp/r.json"))
+}
+
+func TestHistoryLogOpts(t *testing.T) {
+	assert.Equal(t, "--full-history --all --diff-filter=tuxdb", historyLogOpts(false))
+	assert.Contains(t, historyLogOpts(true), "--full-history --all --diff-filter=tuxdb --remerge-diff")
+}
+
+func TestHasRemergeDiff(t *testing.T) {
+	for version, want := range map[string]bool{
+		"git version 2.34.1":                 false,
+		"git version 2.35.0":                 true,
+		"git version 2.56.1":                 true,
+		"git version 3.0.0":                  true,
+		"git version 2.39.5 (Apple Git-154)": true,
+		"git version 2.47.0.windows.2":       true,
+		"git version 1.99.0":                 false,
+		"":                                   false,
+		"something else":                     false,
+	} {
+		assert.Equal(t, want, hasRemergeDiff(version), version)
+	}
 }
 
 func TestTrivyArgs_VulnScannerOnly(t *testing.T) {

@@ -36,11 +36,11 @@ y eso rompería el parseo JSON.
 
 | Escáner  | Comando                                                              |
 |----------|--------------------------------------------------------------------|
-| gitleaks | `gitleaks detect --redact --report-format json --report-path <tmp> --no-banner` |
+| gitleaks | `gitleaks detect --log-opts=<historial> --redact --report-format json --report-path <tmp> --no-banner` |
 | trivy    | `trivy fs --scanners vuln --format json --output <tmp> .`           |
 
 (Coinciden con lo documentado en `docs/parsers.md`.) Los argumentos los arman
-las funciones puras `gitleaksArgs(reportPath)` / `trivyArgs(reportPath)`, que
+las funciones puras `gitleaksArgs(logOpts)` / `trivyArgs(reportPath)`, que
 los tests comprueban literalmente.
 
 ### gitleaks: `--redact`
@@ -49,6 +49,20 @@ Sin este flag, el reporte temporal contiene la clave completa (`Secret` y
 `Match`) mientras dura el escaneo. PipelineGuard no usa ese valor, así que se
 pide a gitleaks que lo reemplace por `REDACTED`. No afecta a los hallazgos ni a
 `.gitleaksignore`, que se basa en commit, archivo, regla y línea.
+
+### gitleaks: claves agregadas al resolver un merge (v1.3.0)
+
+`git log -p` no muestra nada para un commit de merge, así que una clave escrita al
+resolver un conflicto pasaba sin aviso. `--log-opts` repite las opciones que
+gitleaks 8.30.1 usa por defecto (`--full-history --all --diff-filter=tuxdb`) y
+agrega `--remerge-diff`, que muestra solo lo que el merge cambió por su cuenta.
+El hook pre-push hace lo mismo con los commits del push.
+
+- Necesita git 2.35 o posterior. Con uno anterior se escanea como antes, sin ver
+  los merges.
+- gitleaks no entiende la cabecera de un archivo en conflicto y deja el prefijo de
+  git en la ruta. Por eso el prefijo es `./`, que `parsers.ParseGitleaks` quita. En
+  `.gitleaksignore` esas huellas llevan `./`; las demás no cambian.
 
 ### trivy: solo vulnerabilidades (`--scanners vuln`)
 

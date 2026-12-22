@@ -308,3 +308,36 @@ func TestIntegration_GitleaksLogFailureIsDetected(t *testing.T) {
 
 	assert.Error(t, err)
 }
+
+// A secret typed while resolving a merge conflict is only in the merge commit,
+// which plain `git log -p` does not show.
+func TestIntegration_SecretAddedInAMergeResolutionIsFound(t *testing.T) {
+	work, remote := hookRepo(t)
+	commitFile(t, work, "src/a.txt", "base\n")
+	out, code := gitCode(t, work, "push", "origin", "main")
+	require.Equal(t, 0, code, out)
+
+	git(t, work, "checkout", "-q", "-b", "other")
+	commitFile(t, work, "src/a.txt", "other\n")
+	git(t, work, "checkout", "-q", "main")
+	commitFile(t, work, "src/a.txt", "main\n")
+	_, code = gitCode(t, work, "merge", "-q", "other")
+	require.NotZero(t, code, "the merge must conflict")
+	token := fakeToken(t)
+	commitFile(t, work, "src/a.txt", "token = \""+token+"\"\n")
+
+	out, code = gitCode(t, work, "push", "origin", "main")
+	assert.NotZero(t, code, out)
+	assert.Contains(t, out, "src/a.txt:1")
+	assert.NotContains(t, out, "./src/a.txt")
+	assert.NotContains(t, out, token)
+	assert.False(t, remoteHas(t, remote, "refs/heads/other"))
+
+	res := scan(t, work, onlyGitleaks)
+	assert.Equal(t, 1, res.code, res.stderr)
+	assert.Contains(t, res.stdout, "| src/a.txt:1 |")
+
+	code, report := runCheckIn(t, work, checkOptions{offline: true})
+	assert.NotZero(t, code)
+	assert.Contains(t, report, "src/a.txt:1 (commit ")
+}

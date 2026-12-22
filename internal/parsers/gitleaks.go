@@ -3,6 +3,7 @@ package parsers
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // gitleaksSeverity is the severity assigned to every gitleaks finding.
@@ -32,7 +33,8 @@ type gitleaksRawFinding struct {
 //
 //	Tool     = "gitleaks" (constant)
 //	Severity = "CRITICAL"  (constant, see gitleaksSeverity)
-//	File     = File
+//	File     = File, without the "./" of files changed in a merge conflict (see
+//	           scanners.mergeLogOpts)
 //	Line     = StartLine
 //	Rule     = RuleID
 //	Message  = Description
@@ -49,7 +51,7 @@ func ParseGitleaks(raw []byte) ([]Finding, error) {
 		findings = append(findings, Finding{
 			Tool:        "gitleaks",
 			Severity:    gitleaksSeverity,
-			File:        rf.File,
+			File:        strings.TrimPrefix(rf.File, "./"),
 			Line:        rf.StartLine,
 			Rule:        rf.RuleID,
 			Message:     rf.Description,

@@ -38,13 +38,13 @@ const scanWaitDelay = 5 * time.Second
 // RunGitleaks runs gitleaks against the current directory and returns the raw
 // JSON report bytes. It satisfies orchestrator.ScannerFunc.
 //
-// Command: `gitleaks detect --redact --report-format json --report-path <tmp>
-// --no-banner` (matches docs/parsers.md). `--redact` keeps the secret itself out
+// Command: `gitleaks detect --log-opts=<see historyLogOpts> --redact
+// --report-format json --report-path <tmp> --no-banner`. `--redact` keeps the secret itself out
 // of the temp report: PipelineGuard never needs its value. gitleaks exits non-zero simply because it found
 // leaks, so a non-zero exit with a populated report file is treated as success —
 // see isExecutionFailure.
 func RunGitleaks() ([]byte, error) {
-	return runGitleaks(gitleaksArgs)
+	return runGitleaks(gitleaksArgs(historyLogOpts(mergesSupported())))
 }
 
 // RunGitleaksStaged scans the changes staged for the next commit.
@@ -66,7 +66,7 @@ func RunGitleaksLog(logOpts string) ([]byte, error) {
 	return runGitleaks(func(reportPath string) []string {
 		return []string{
 			"git",
-			"--log-opts=" + logOpts,
+			"--log-opts=" + strings.TrimSpace(mergeLogOpts(mergesSupported())+" "+logOpts),
 			"--redact",
 			"--report-format", "json",
 			"--report-path", reportPath,
@@ -131,15 +131,54 @@ func gitleaksGitFailure(stderr string) error {
 	return nil
 }
 
-// gitleaksArgs builds the gitleaks command-line arguments for reportPath.
-func gitleaksArgs(reportPath string) []string {
-	return []string{
-		"detect",
-		"--redact",
-		"--report-format", "json",
-		"--report-path", reportPath,
-		"--no-banner",
+// gitleaksArgs returns a builder for `gitleaks detect` over `git log <logOpts>`.
+func gitleaksArgs(logOpts string) func(reportPath string) []string {
+	return func(reportPath string) []string {
+		return []string{
+			"detect",
+			"--log-opts=" + logOpts,
+			"--redact",
+			"--report-format", "json",
+			"--report-path", reportPath,
+			"--no-banner",
+		}
 	}
+}
+
+// historyLogOpts returns the `git log` options for the whole history: the ones
+// gitleaks 8.30.1 uses by default, plus mergeLogOpts.
+func historyLogOpts(merges bool) string {
+	return strings.TrimSpace("--full-history --all --diff-filter=tuxdb " + mergeLogOpts(merges))
+}
+
+// mergeLogOpts returns the options that make `git log` show what a merge commit
+// changed by itself, such as a conflict resolution. By default git shows nothing
+// for a merge, so a secret added there would never be seen.
+//
+// With --remerge-diff the header of a conflicted file has an extra line that
+// gitleaks cannot parse, and it reports the path with git's prefix. The "./"
+// prefix keeps that path unambiguous; parsers.ParseGitleaks removes it.
+func mergeLogOpts(merges bool) string {
+	if !merges {
+		return ""
+	}
+	return "--remerge-diff --src-prefix=./ --dst-prefix=./"
+}
+
+// mergesSupported reports whether the installed git has --remerge-diff (2.35).
+// When it cannot tell, the answer is no: an unknown option would make every scan
+// fail.
+func mergesSupported() bool {
+	out, err := exec.Command("git", "version").Output()
+	return err == nil && hasRemergeDiff(string(out))
+}
+
+func hasRemergeDiff(version string) bool {
+	var major, minor int
+	if _, err := fmt.Sscanf(version, "git version %d.%d", &major, &minor); err != nil {
+		return false
+	}
+	return major > 2 || major == 2 && minor >= 35
 }
 
 // RunTrivy runs a trivy filesystem scan against the current directory and
