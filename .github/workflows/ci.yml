@@ -67,8 +67,17 @@ jobs:
       - name: Install gitleaks
         run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
 
-      - name: Install trivy
-        shell: bash
+      # The install script needs unzip, which Git Bash does not have.
+      - name: Install trivy (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $zip = "$env:RUNNER_TEMP\trivy.zip"
+          Invoke-WebRequest "https://github.com/aquasecurity/trivy/releases/download/v0.72.0/trivy_0.72.0_windows-64bit.zip" -OutFile $zip
+          Expand-Archive $zip "$env:RUNNER_TEMP\bin"
+          "$env:RUNNER_TEMP\bin" >> $env:GITHUB_PATH
+
+      - name: Install trivy (macOS)
+        if: runner.os == 'macOS'
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
           curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b "$RUNNER_TEMP/bin" v0.72.0
