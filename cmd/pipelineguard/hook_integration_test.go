@@ -279,8 +279,11 @@ func TestIntegration_HookWithoutTheBinaryWarnsAndLetsThePushThrough(t *testing.T
 	// A PATH with git but without pipelineguard.
 	gitPath, err := exec.LookPath("git")
 	require.NoError(t, err)
-	bin := t.TempDir()
-	symlink(t, gitPath, filepath.Join(bin, "git"))
+	bin := filepath.Dir(gitPath)
+	if runtime.GOOS != "windows" { // there, git has a folder of its own
+		bin = t.TempDir()
+		symlink(t, gitPath, filepath.Join(bin, "git"))
+	}
 	t.Setenv("PATH", bin)
 
 	out, code := run(t, work, gitPath, "push", "origin", "main")
