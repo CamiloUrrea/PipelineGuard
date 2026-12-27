@@ -48,6 +48,24 @@ func TestIntegration_ColouredGitOutputDoesNotHideSecrets(t *testing.T) {
 	assert.NotContains(t, out, staged)
 }
 
+func TestIntegration_GitLogConfigDoesNotHideTheFirstCommit(t *testing.T) {
+	// showRoot = false hides the diff of the first commit; showSignature = true
+	// makes git write to stderr for signed or badly configured repositories.
+	userGitConfig(t, "[log]\n\tshowRoot = false\n\tshowSignature = true\n")
+	dir := t.TempDir()
+	git(t, dir, "init", "-q")
+	commitFile(t, dir, "first.py", "token = \""+fakeToken(t)+"\"\n")
+	write(t, dir, ".pipelineguard.yml", checkGitleaksOnly)
+
+	res := scan(t, dir, onlyGitleaks)
+	assert.Equal(t, 1, res.code, res.stderr)
+	assert.Contains(t, res.stdout, "first.py:1")
+
+	code, out := runCheckIn(t, dir, checkOptions{})
+	assert.Equal(t, 1, code, out)
+	assert.Contains(t, out, "first.py:1")
+}
+
 func TestIntegration_GitattributesCannotHideSecrets(t *testing.T) {
 	userGitConfig(t, "")
 	dir := t.TempDir()

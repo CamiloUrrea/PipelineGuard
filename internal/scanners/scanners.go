@@ -96,6 +96,10 @@ func runGitleaks(buildArgs func(reportPath string) []string, env ...string) ([]b
 //   - color.ui=false and color.diff=false: with "always" in the user's
 //     configuration git colours the diff, gitleaks understands nothing and
 //     reports no findings.
+//   - log.showRoot=true: with "false" git prints no diff for the first commit,
+//     so its secrets are missed without a word.
+//   - log.showSignature=false: with "true" git writes signature checks between
+//     the commits, or to stderr, which stops the scan.
 //   - core.attributesFile=<null device> (not on Windows): a global attributes
 //     file with `-diff` or a textconv driver hides file contents.
 //   - GIT_ATTR_SOURCE=<empty tree> makes git ignore the repository's
@@ -109,6 +113,8 @@ func gitleaksGitEnv() []string {
 		{"core.safecrlf", "false"},
 		{"color.ui", "false"},
 		{"color.diff", "false"},
+		{"log.showRoot", "true"},
+		{"log.showSignature", "false"},
 	}
 	// Not on Windows: "NUL" as a config file has not been checked there, and a
 	// git warning would stop every scan.

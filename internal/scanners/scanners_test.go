@@ -247,6 +247,7 @@ func TestGitleaksGitEnv_KeepsExistingGitConfig(t *testing.T) {
 
 func TestGitleaksGitEnv_TurnsColourOff(t *testing.T) {
 	// With color.diff=always git colours the diff and gitleaks finds nothing.
+	t.Setenv("GIT_CONFIG_COUNT", "") // the positions below assume no other entries
 	env := strings.Join(gitleaksGitEnv(), "\n")
 	assert.Contains(t, env, "=color.ui\n")
 	assert.Contains(t, env, "=color.diff\n")

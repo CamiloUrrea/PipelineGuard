@@ -54,6 +54,8 @@ lo que ya hubiera en `GIT_CONFIG_COUNT`):
 |---|---|
 | `core.safecrlf=false` | los avisos de CRLF en stderr, con los que gitleaks deja de leer |
 | `color.ui=false` y `color.diff=false` | un diff con colores (`always` en tu configuración) que gitleaks no entiende y da por vacío |
+| `log.showRoot=true` | con `false` en tu configuración, git no muestra el contenido del primer commit y sus claves pasan sin aviso |
+| `log.showSignature=false` | con `true`, git escribe la verificación de firmas y gitleaks detiene el escaneo |
 | `GIT_ATTR_SOURCE=<árbol vacío>` | que un `.gitattributes` con `-diff`, `binary` o `diff=<driver>` oculte el contenido de un archivo |
 | `core.attributesFile=<dispositivo nulo>` (no en Windows) | lo mismo, desde un archivo de atributos global |
 

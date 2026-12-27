@@ -146,7 +146,7 @@ Este README cubre lo esencial para usarlo. Para el diseño interno, decisiones d
 
 ## Estado del proyecto
 
-- **Versión estable publicada: `v1.3.0`.** El tag flotante `v1` apunta a ella.
+- **Versión estable publicada: `v1.3.1`.** El tag flotante `v1` apunta a ella.
 - **Validado** en ejecuciones reales de GitHub Actions (runner `ubuntu-24.04`):
   - Con `@v1`, `install.sh` resuelve `v1` a `v1.1.0`, descarga `pipelineguard_1.1.0_linux_amd64.tar.gz` y verifica su checksum.
   - Con la Action fijada a un tag completo (p. ej. `@v1.1.0-rc.1`) y sin input `version:`, se instala el binario de ese tag (`github.action_ref`).
@@ -165,6 +165,7 @@ Este README cubre lo esencial para usarlo. Para el diseño interno, decisiones d
 - **Claves nuevas y antiguas (desde `v1.2.0`):** se distinguen por commit, solo en eventos `pull_request` y para gitleaks; las dependencias de trivy no se clasifican. Si no se puede comparar con la rama base (o el clon es superficial), todo cuenta como nuevo y el reporte avisa. Hasta `v1.1.1` no se distinguían.
 - **Qué no revisa:** archivos binarios (incluye texto en UTF-16), mensajes de commit y de etiquetas, ni el contenido de los submódulos.
 - **Claves ocultas por la configuración de git (hasta `v1.2.0`):** con `color.ui=always`, o con archivos marcados `-diff` o `binary` en `.gitattributes`, una clave podía pasar sin aviso. Corregido en `v1.3.0`; lo de `.gitattributes` requiere git 2.43 o posterior.
+- **Claves del primer commit (hasta `v1.3.0`):** con `log.showRoot=false` en tu configuración de git, pasaban sin aviso. Corregido en `v1.3.1`.
 - **Claves agregadas al resolver un merge (hasta `v1.2.0`):** no se veían. Desde `v1.3.0` sí, con git 2.35 o posterior.
 - `semgrep` no está implementado ni en el roadmap: `scanners.semgrep` se sigue aceptando por compatibilidad, pero se ignora (con `true`, el binario lo avisa en stderr).
 - **`ignore_paths` (hasta `v1.1.1`):** se aceptaba en la configuración pero no hacía nada. Desde `v1.2.0` sí se aplica (ver [`docs/config.md`](docs/config.md)); un archivo que ya lo tenía puede empezar a ocultar hallazgos al actualizar, y el reporte dice cuántos ocultó. Es un subconjunto de `.gitignore` y no admite `!`.
